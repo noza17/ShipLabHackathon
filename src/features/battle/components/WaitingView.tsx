@@ -19,7 +19,7 @@ export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewPr
       <header className="flex flex-col gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-sm shadow-comic">
         <div className="flex items-center justify-between gap-gutter-sm">
           <span className="font-label text-label-sm text-on-surface-variant uppercase">STANDBY</span>
-          <span className="inline-flex h-10 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-surface-container-high px-gutter-sm shadow-comic-sm">
+          <span className="inline-flex h-10 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm shadow-comic-sm">
             <Icon name="key" />
             <span className="truncate font-body text-label-lg">{room.passcode}</span>
           </span>
@@ -49,7 +49,7 @@ export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewPr
         </article>
       </section>
 
-      <section className="flex flex-col gap-gutter-xs rounded-md border-2 border-outline-variant bg-surface-container-high p-gutter-md shadow-comic">
+      <section className="flex flex-col gap-gutter-xs rounded-md border-2 border-outline-variant bg-white p-gutter-md shadow-comic">
         <p className="font-body text-body-md">
           相手に同じあいことば「<span className="font-headline">{room.passcode}</span>」を入力してもらってください。
         </p>

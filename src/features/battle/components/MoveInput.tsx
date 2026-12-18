@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_MOVE_NAME_LENGTH, isDuplicateMove, normalizeMoveInput } from "../moveKey";
+import { useSpeechInput } from "../useSpeechInput";
 import { Icon } from "./Icon";
 
 interface MoveInputProps {
@@ -15,7 +16,7 @@ interface MoveInputProps {
   onSubmit: (moveName: string) => Promise<boolean>;
 }
 
-/** チャットボックス風の技名入力欄 */
+/** チャットボックス風の技名入力欄。マイクボタンで音声入力もできる */
 export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onSubmit }: MoveInputProps) {
   const inputId = useId();
   const [draft, setDraft] = useState("");
@@ -27,9 +28,27 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
   const enabled = isMyTurn && !sending;
   const canSend = enabled && length > 0 && !tooLong && !duplicate;
 
+  // 音声入力。聞き取った文字列は、押した時点の入力内容の後ろにつなげる
+  const speech = useSpeechInput();
+  const baseRef = useRef("");
+  const { listening, stop: stopListening } = speech;
+  function toggleListening() {
+    if (listening) {
+      stopListening();
+      return;
+    }
+    baseRef.current = draft;
+    speech.start((text) => setDraft(baseRef.current + text));
+  }
+  // 自分の番が終わったら（送信・相手の番・試合終了）聞き取りを止める
+  useEffect(() => {
+    if (!enabled && listening) stopListening();
+  }, [enabled, listening, stopListening]);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!canSend) return;
+    if (listening) stopListening();
     const ok = await onSubmit(normalized);
     if (ok) setDraft("");
   }
@@ -45,10 +64,12 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
     ? "この技名はもう使いました。別の技名を考えよう！"
     : tooLong
       ? `技名は ${MAX_MOVE_NAME_LENGTH} 文字以内にしてください。`
-      : error;
+      : (error ?? speech.error);
 
   const placeholder = sending
     ? "審査中…"
+    : listening
+      ? "聞き取り中…技名を叫んでください！"
     : isMyTurn
       ? "技名を叫べ！（あなたの番）"
       : waitingFor
@@ -58,7 +79,7 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex shrink-0 flex-col gap-gutter-xs rounded-md border-2 border-outline-variant bg-surface-container-high p-gutter-sm shadow-comic"
+      className="flex shrink-0 flex-col gap-gutter-xs rounded-md border-2 border-outline-variant bg-white p-gutter-sm shadow-comic"
     >
       <div className="flex items-stretch gap-gutter-sm">
         <label htmlFor={inputId} className="sr-only">
@@ -72,7 +93,10 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
             id={inputId}
             type="text"
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              speech.clearError();
+            }}
             onKeyDown={handleKeyDown}
             disabled={!enabled}
             placeholder={placeholder}
@@ -82,6 +106,21 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
             className="h-11 w-full rounded-sm border-2 border-outline-variant bg-surface-container pr-gutter-sm pl-10 font-body text-body-md text-on-surface outline-none placeholder:text-outline focus:bg-surface-container-low focus:shadow-comic-sm disabled:cursor-not-allowed disabled:opacity-80"
           />
         </div>
+        {speech.supported && (
+          <button
+            type="button"
+            onClick={toggleListening}
+            disabled={!enabled}
+            aria-pressed={listening}
+            aria-label={listening ? "音声入力を止める" : "音声で入力する"}
+            title={listening ? "音声入力を止める" : "音声で入力する"}
+            className={`inline-flex size-11 shrink-0 items-center justify-center rounded-sm border-2 border-outline-variant shadow-comic-sm transition-transform duration-[100ms] ease-press active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:cursor-not-allowed disabled:opacity-60 ${
+              listening ? "animate-pulse bg-secondary text-on-secondary" : "bg-surface-container text-on-surface"
+            }`}
+          >
+            <Icon name={listening ? "stop" : "mic"} />
+          </button>
+        )}
         <button
           type="submit"
           disabled={!canSend}

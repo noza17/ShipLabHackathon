@@ -22,7 +22,7 @@ export const ETHICS_META: Record<EthicsStatus, { label: string; badge: string }>
   },
   WARNING: {
     label: "攻めすぎ注意",
-    badge: "bg-surface-container-high text-on-surface [box-shadow:inset_0_-5px_0_0_#ffe500,inset_0_-7px_0_0_#111]",
+    badge: "bg-whiteest text-on-surface [box-shadow:inset_0_-5px_0_0_#ffe500,inset_0_-7px_0_0_#111]",
   },
   OUT: {
     label: "コンプラ違反",

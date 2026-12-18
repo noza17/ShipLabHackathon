@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import type { BattlePlayer, TurnLog } from "@/types/game";
 import { TIER_META } from "../display";
 import { HpBar } from "./HpBar";
@@ -40,7 +41,7 @@ export function CharacterCard({
   return (
     <article
       className={`flex min-h-0 min-w-0 flex-col gap-gutter-xs rounded-md border-2 border-outline-variant p-gutter-sm shadow-comic transition-colors duration-turn-shift ease-turn-shift md:gap-gutter-sm md:p-gutter-md ${
-        highlighted ? "bg-surface-container-high" : "bg-surface-container"
+        highlighted ? "bg-white" : "bg-surface-container"
       } ${fill ? "h-full" : ""} ${shake ? "animate-shake" : ""}`}
     >
       <header className="flex shrink-0 items-center justify-between gap-gutter-xs">
@@ -91,8 +92,19 @@ export function CharacterCard({
             </span>
           </span>
         </div>
-        <h2 className={`font-headline text-title-md text-on-surface md:text-headline-md ${fill ? "truncate" : "text-balance"}`}>
-          {character.name}
+        {/* キャラ名は省略せず全部見せる（最長 20 文字）。なるべく「・」の位置で折り返し、収まらない語だけ途中で折る */}
+        <h2
+          className={`font-headline break-keep text-on-surface wrap-anywhere ${
+            fill ? "text-label-lg leading-tight md:text-title-md lg:text-headline-md" : "text-title-md md:text-headline-md"
+          }`}
+        >
+          {character.name.split("・").map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && "・"}
+              {i > 0 && <wbr />}
+              {part}
+            </Fragment>
+          ))}
         </h2>
         <p
           className="truncate font-label text-label-sm text-on-surface-variant [@media(max-height:680px)]:hidden"

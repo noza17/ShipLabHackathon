@@ -84,7 +84,7 @@ export function Lobby() {
       {/* エントリーフォーム */}
       <form
         onSubmit={handleSubmit}
-        className="flex flex-col gap-gutter-md rounded-md border-2 border-outline-variant bg-surface-container-high p-gutter-md shadow-comic"
+        className="flex flex-col gap-gutter-md rounded-md border-2 border-outline-variant bg-white p-gutter-md shadow-comic"
       >
         <div className="flex items-center gap-gutter-xs border-b-2 border-outline-variant pb-gutter-sm">
           <Icon name="campaign" />
