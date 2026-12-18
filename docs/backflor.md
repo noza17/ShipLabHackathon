@@ -216,7 +216,7 @@ flowchart LR
 
 ## 7. ダメージ計算
 
-実装: `calculateDamage()`（`src/lib/scoring.ts`）。判定方法に関係なく共通の純粋関数です。
+実装: `calculateDamage()`（`src/lib/scoring.ts`）。判定方法に関係なく共通の純粋関数です。数式の詳細と計算例は [damage-formula.md](./damage-formula.md) を参照してください。
 
 ```mermaid
 flowchart LR
