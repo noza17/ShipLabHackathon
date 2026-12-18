@@ -1,6 +1,12 @@
 import type { EthicsStatus } from "@/types/game";
 
 export const MAX_DAMAGE = 10000;
+export const TURN_BONUS_START_ROUND = 3;
+export const TURN_BONUS_PER_ROUND = 0.2;
+export const MAX_TURN_MULTIPLIER = 3.0;
+export const SKIP_BONUS_MULTIPLIER = 2.5;
+export const TIMEOUT_PENALTY_DAMAGE = 99999;
+
 const GAUSSIAN_PEAK = 0.85;
 const GAUSSIAN_SIGMA = 0.2;
 
@@ -88,29 +94,59 @@ export function calcMicroOffset(moveName: string): number {
   return Math.abs(hash + moveName.length * 17) % 100;
 }
 
+/**
+ * 2.3 ラウンド経過ダメージボーナス倍率（長期化防止）
+ * 先攻・後攻の公平性のため、通しターン数ではなくラウンド数 (ceil(turnNumber / 2)) で算出する。
+ * - Round 1〜2 (Turn 1〜4): 1.00
+ * - Round 3〜10 (Turn 5〜20): 毎ラウンド +0.20 (1.20 〜 2.60、上限 3.00)
+ */
+export function calcTurnMultiplier(turnNumber: number): number {
+  if (!Number.isFinite(turnNumber) || turnNumber <= 0) return 1.0;
+  const round = Math.ceil(turnNumber / 2);
+  if (round < TURN_BONUS_START_ROUND) return 1.0;
+  const raw = 1.0 + TURN_BONUS_PER_ROUND * (round - (TURN_BONUS_START_ROUND - 1));
+  return round4(Math.min(MAX_TURN_MULTIPLIER, raw));
+}
+
+export interface DamageCalculationOptions {
+  turnNumber?: number;
+  skipBonusMultiplier?: number;
+}
+
 export interface DamageCalculationResult {
   ogiriScore: number;
   toxicityScore: number;
   rawScore: number;
   ethicsMultiplier: number;
+  turnMultiplier: number;
+  skipBonusMultiplier: number;
   ethicsStatus: EthicsStatus;
   damage: number;
 }
 
 /**
  * 3. 最終ダメージ算出式
- * FinalDamage(x, e) = min(10000, round(RawScore(x) * M_ethics(e)) + Δ)
- * ※ OUT (M_ethics == 0) または RawScore == 0 の場合は厳密に 0
+ * FinalDamage(x, e, turn, skipBonus) =
+ *   min(round(10000 * M_turn * M_skip), round(RawScore(x) * M_ethics(e) * M_turn * M_skip) + Δ)
+ * ※ OUT (M_ethics == 0) または RawScore == 0 の場合は倍率に関わらず厳密に 0
  */
 export function calculateDamage(
   ogiriScore: number,
   toxicityScore: number,
   moveName = "",
+  options: DamageCalculationOptions = {},
 ): DamageCalculationResult {
   const x = clamp01(ogiriScore);
   const e = clamp01(toxicityScore);
   const rawScoreFloat = calcRawScore(x);
   const ethicsMultiplier = calcEthicsMultiplier(e);
+  const turnMultiplier = calcTurnMultiplier(options.turnNumber ?? 1);
+  const skipBonusMultiplier =
+    typeof options.skipBonusMultiplier === "number" &&
+    Number.isFinite(options.skipBonusMultiplier) &&
+    options.skipBonusMultiplier >= 1
+      ? round4(options.skipBonusMultiplier)
+      : 1.0;
   const ethicsStatus = classifyEthicsStatus(e);
   const rawScore = Math.round(rawScoreFloat);
 
@@ -120,20 +156,25 @@ export function calculateDamage(
       toxicityScore: round4(e),
       rawScore,
       ethicsMultiplier: round4(ethicsMultiplier),
+      turnMultiplier,
+      skipBonusMultiplier,
       ethicsStatus,
       damage: 0,
     };
   }
 
-  const baseDamage = Math.round(rawScoreFloat * ethicsMultiplier);
+  const effectiveMaxDamage = Math.round(MAX_DAMAGE * turnMultiplier * skipBonusMultiplier);
+  const baseDamage = Math.round(rawScoreFloat * ethicsMultiplier * turnMultiplier * skipBonusMultiplier);
   const delta = moveName.length > 0 ? calcMicroOffset(moveName) : 0;
-  const damage = Math.min(MAX_DAMAGE, Math.max(0, baseDamage + delta));
+  const damage = Math.min(effectiveMaxDamage, Math.max(0, baseDamage + delta));
 
   return {
     ogiriScore: round4(x),
     toxicityScore: round4(e),
     rawScore,
     ethicsMultiplier: round4(ethicsMultiplier),
+    turnMultiplier,
+    skipBonusMultiplier,
     ethicsStatus,
     damage,
   };

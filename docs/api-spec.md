@@ -11,10 +11,14 @@
 
 - **対戦形式**: 1対1のルーム対戦（同じ「あいことば」を入力した2人が自動マッチング）
 - **キャラ選出**: 2,026体から試合ごとに完全ランダム（同一試合内での重複なし）
-- **ターン進行**: 交互ターン制（先攻は50/50でランダム決定、最大20ターン）
+- **ターン進行**: 交互ターン制（先攻は50/50でランダム決定、最大20ターン＝各10ラウンド）
+- **ターン時間制限**: 1ターン **30秒**（ターン2以降は攻撃演出＋通信用の猶予 +5秒 を加算した締切時刻 `turnDeadlineAt` を設定）。
+  - **1回目の時間切れ**: ターン強制スキップ（0ダメージ）となり、直後の相手ターンの攻撃に **2.5倍の無防備カウンターボーナス** が付与される
+  - **2回目の時間切れ**: 相手から **99,999 ダメージの天罰カウンター** を受けて HP 0 となり即敗北（`finishReason: "TIMEOUT"`）
+- **長期化防止ダメージボーナス**: ラウンド経過（`round = ceil(turnNumber / 2)`）に応じてダメージ倍率＆上限が上昇（R1〜2: `×1.00`、R3以降: 毎ラウンド `+0.20` で最大 `×2.60`）。ただし `OUT`（コンプラ違反）は常に `0` ダメージ
 - **技の制約**: 1〜50文字、同一試合内で自分が過去に使用した同一技名は再使用不可
 - **本人確認**: `POST /api/rooms/join` で返る `playerToken` を `sessionStorage` 等に保存し、攻撃・離脱時に `X-Player-Token` ヘッダで送信
-- **リアルタイム同期**: `GET /api/rooms/[roomId]` を 1〜1.5秒おきにポーリング（`room.version` の変化で更新を検知可能）
+- **リアルタイム同期**: `GET /api/rooms/[roomId]` を 1〜1.5秒おきにポーリング（`room.version` の変化で更新を検知可能。レスポンスの `serverNow` と `room.turnDeadlineAt` で正確なカウントダウンを表示可能）
 
 ---
 
@@ -63,6 +67,13 @@
     "maxTurns": 20,
     "turnNumber": 0,
     "currentTurn": null,
+    "turnTimeLimitSec": 30,
+    "maxTimeouts": 2,
+    "turnStartedAt": null,
+    "turnDeadlineAt": null,
+    "currentTurnMultiplier": 1,
+    "skipBonusActive": false,
+    "skipBonusMultiplier": 1,
     "winner": null,
     "finishReason": null,
     "players": {
@@ -80,26 +91,29 @@
         },
         "maxHp": 5115,
         "currentHp": 5115,
-        "usedMoves": []
+        "usedMoves": [],
+        "timeoutCount": 0
       },
       "p2": null
     },
     "turns": [],
     "createdAt": "...",
     "updatedAt": "..."
-  }
+  },
+  "serverNow": "2026-12-18T00:00:00.000Z"
 }
 ```
 
 ---
 
 ### `GET /api/rooms/[roomId]`
-ルームの最新状態を取得します（ポーリング用）。
+ルームの最新状態を取得します（ポーリング用）。制限時間を超過している場合は、サーバー側で遅延評価してタイムアウト処理を確定した最新状態を返します。
 
 **Response (`200`)**
 ```json
 {
-  "room": { "...RoomState" }
+  "room": { "...RoomState" },
+  "serverNow": "2026-12-18T00:00:00.000Z"
 }
 ```
 
@@ -133,6 +147,8 @@ X-Player-Token: tok_...
     "toxicityScore": 0.65,
     "rawScore": 8058,
     "ethicsMultiplier": 1.2143,
+    "turnMultiplier": 1,
+    "skipBonusMultiplier": 1,
     "ethicsStatus": "EDGY_BONUS",
     "damage": 9823,
     "defenderHpBefore": 12795,
@@ -141,7 +157,8 @@ X-Player-Token: tok_...
     "provider": "mock",
     "createdAt": "..."
   },
-  "room": { "...更新後のRoomState" }
+  "room": { "...更新後のRoomState" },
+  "serverNow": "2026-12-18T00:00:00.000Z"
 }
 ```
 
@@ -154,6 +171,7 @@ X-Player-Token: tok_...
 | 404 | `ROOM_NOT_FOUND` | ルームが存在しない／期限切れ |
 | 409 | `ROOM_NOT_IN_BATTLE` | 待機中または終了済み |
 | 409 | `NOT_YOUR_TURN` | 相手のターン |
+| 409 | `TURN_TIMED_OUT` | 制限時間超過によりターンがスキップまたは敗北確定した（最新状態を `GET /api/rooms/[roomId]` で再同期） |
 | 409 | `TURN_IN_PROGRESS` | 二重送信による判定中競合 |
 
 ---
@@ -162,7 +180,7 @@ X-Player-Token: tok_...
 待機中のキャンセル、または対戦中の降参を行います。
 
 **Headers**: `X-Player-Token: tok_...`  
-**Response (`200`)**: `{ "room": { "...RoomState" } }`
+**Response (`200`)**: `{ "room": { "...RoomState" }, "serverNow": "..." }`
 
 ---
 
@@ -183,7 +201,9 @@ X-Player-Token: tok_...
 {
   "attackerId": 1,
   "defenderId": 6,
-  "moveName": "保温3日目のカチカチ米粒マシンガン #edgy"
+  "moveName": "保温3日目のカチカチ米粒マシンガン #edgy",
+  "turnNumber": 1,
+  "skipBonus": false
 }
 ```
 

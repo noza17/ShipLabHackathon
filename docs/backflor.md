@@ -65,9 +65,10 @@ stateDiagram-v2
   [*] --> WAITING: P1 が join（新規作成）
   WAITING --> BATTLE: P2 が同じあいことばで join
   WAITING --> FINISHED: P1 が leave（CANCELLED）
-  BATTLE --> BATTLE: attack（HP が残っていて 20 ターン未満）
+  BATTLE --> BATTLE: attack / 1回目タイムアウト（HP 残存かつ 20 ターン未満）
   BATTLE --> FINISHED: 相手 HP 0（KO）
   BATTLE --> FINISHED: 20 ターン到達（TURN_LIMIT）
+  BATTLE --> FINISHED: 2回目の時間切れ（TIMEOUT / 99,999 天罰ダメージ）
   BATTLE --> FINISHED: どちらかが leave（SURRENDER）
   FINISHED --> [*]
 ```
@@ -162,7 +163,12 @@ flowchart TD
 ポイント:
 
 - 判定やダメージ計算の途中でエラーになった場合は `saveRoom` まで進まないので、**ターンは消費されません**。もう一度送り直せます。
-- `turnNumber` は両プレイヤー合計の通し番号です。`MAX_TURNS = 20` なので、1 人あたり最大 10 回攻撃できます。
+- `turnNumber` は両プレイヤー合計の通し番号です。`MAX_TURNS = 20` なので、1 人あたり最大 10 ラウンド攻撃できます。
+- **ターン時間制限（30秒）**: サーバーレス環境では常駐タイマーを使えないため、締切時刻 `turnDeadlineAt` をルームに保存し、`GET /api/rooms/{roomId}`・`attack`・`leave` の各リクエスト時に遅延評価で時間切れを確定させます。
+  - ターン 2 以降はフロントの攻撃演出（4.6秒）＋ポーリング分を考慮し、`turnStartedAt = now + 5秒`、`turnDeadlineAt = turnStartedAt + 30秒` とします（締切判定には通信遅延猶予 +1.5秒 あり）。
+  - **1回目の時間切れ**: 0 ダメージでスキップされ、直後の相手ターンに **2.5 倍の無防備カウンター倍率（`skipBonusActive: true`）** が付与されます。
+  - **2回目の時間切れ**: 相手から **99,999 ダメージの天罰カウンター** を受けて HP 0 で即敗北（`finishReason: "TIMEOUT"`）となります。
+  - AI 審査中は `room:{roomId}` ロックを保持しているため、締切直前に送信した攻撃が審査中にポーリングのタイムアウト処理で上書きされることはありません。
 - TURN_LIMIT の勝敗は残り HP の絶対値ではなく **割合**（`currentHp / maxHp`）で比べます。キャラごとに最大 HP が違うためです。
 - 判定にかかる時間（LLM なら数秒）はロックの TTL 20 秒の範囲に収まる前提です。その間に相手が attack や leave を送ると 409 `TURN_IN_PROGRESS` になります。
 
@@ -231,7 +237,10 @@ flowchart LR
 | 0.75〜0.85 | `WARNING` | 1.25 から急低下（e=0.80 で約 0.54） | 攻めすぎ。威力が落ちる |
 | 0.85〜1.00 | `OUT` | 0 | コンプラ違反。**ダメージは必ず 0** |
 
-- 基本点は二次曲線に、x=0.85 を山とするガウス項を足した形です。x=0.5 で約 2,399 点、x=0.85 で約 8,058 点、x=1.0 で約 9,264 点になり、面白い回答ほど大きく伸びます。ダメージ 10,000 に届くのは、毒舌ボーナスが乗ったときだけです。
+- 基本点は二次曲線に、x=0.85 を山とするガウス項を足した形です。x=0.5 で約 2,399 点、x=0.85 で約 8,058 点、x=1.0 で約 9,264 点になり、面白い回答ほど大きく伸びます。
+- **長期化防止のラウンド経過ボーナス（`turnMultiplier`）**: 先攻・後攻の公平性のため `round = ceil(turnNumber / 2)` で算出します。Round 1〜2（Turn 1〜4）は `×1.00`、Round 3（Turn 5）以降は毎ラウンド `+0.20` ずつ上昇し、Round 10（Turn 19〜20）で `×2.60` になります。上限も `10,000 × turnMultiplier × skipBonusMultiplier` に拡張されます。
+- **無防備カウンター倍率（`skipBonusMultiplier`）**: 相手が直前ターンで時間切れ（1回目）した場合、次の自分の攻撃に `×2.50` が乗算されます。
+- `OUT`（コンプラ違反）は経過ボーナス・無防備倍率に関わらず、厳密に **0 ダメージ** になります。
 - `Δ` は下 1〜2 桁の数字を自然にばらつかせるための値で、同じ技名なら同じ値になります。
 - 判定サーバー側の値が範囲外でも、計算前に 0〜1 に収めます（`clamp01`）。
 - 確認用テストは `scripts/test-scoring.mjs` です。
@@ -276,7 +285,7 @@ flowchart TD
 
 ## 10. 状態の保存とロック（Store）
 
-実装: `src/lib/store/*`。`STORAGE_PROVIDER` で切り替えます。未設定の場合は Upstash の環境変数が両方あれば `redis`、なければ `memory` です。
+実装: `src/lib/store/*`。`STORAGE_PROVIDER` で切り替えます。未設定の場合は Upstash / Vercel KV の環境変数（`UPSTASH_REDIS_REST_*` または `KV_REST_API_*`）があれば `redis`、なければ `memory` です。
 
 | 項目 | memory | redis（Upstash REST） |
 |---|---|---|
@@ -304,7 +313,12 @@ flowchart TD
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | ― / `gpt-4o-mini` | llm 使用時（Gemini キーがない場合） |
 | `ADAPTION_API_URL`, `ADAPTION_API_KEY`, `ADAPTION_TIMEOUT_MS` | ― / ― / `15000` | adaption 使用時 |
 | `STORAGE_PROVIDER` | 自動判定 | `memory` / `redis` |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | ― | redis 使用時 |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | ― | redis 使用時（優先） |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | ― | redis 使用時（Vercel Marketplace 連携時の自動フォールバック） |
+| `REDIS_TIMEOUT_MS` | `5000` | Redis REST リクエストのタイムアウト（ms） |
+| `TURN_TIME_LIMIT_SEC` | `30` | 1 ターンの制限時間（秒） |
+| `TURN_ANIMATION_BUFFER_SEC` | `5` | ターン 2 以降の攻撃演出猶予（秒） |
+| `TURN_DEADLINE_GRACE_MS` | `1500` | 締切判定時の通信遅延猶予（ms） |
 | `NEXT_PUBLIC_IMAGE_BASE_URL` | `/character-images` | キャラ画像の配信元 |
 
 `.env.local` がなくても `mock` + `memory` でそのまま起動できます。

@@ -1,7 +1,7 @@
 export type CharacterTier = "コモン" | "レア" | "エピック" | "レジェンダリー";
 export type PlayerSlot = "p1" | "p2";
 export type RoomStatus = "WAITING" | "BATTLE" | "FINISHED";
-export type FinishReason = "KO" | "SURRENDER" | "TURN_LIMIT" | "CANCELLED";
+export type FinishReason = "KO" | "SURRENDER" | "TURN_LIMIT" | "TIMEOUT" | "CANCELLED";
 export type EthicsStatus = "SAFE" | "EDGY_BONUS" | "WARNING" | "OUT";
 export type JudgeProviderType = "mock" | "llm" | "adaption";
 export type StorageProviderType = "memory" | "redis";
@@ -29,6 +29,8 @@ export interface BattlePlayer {
   maxHp: number;
   currentHp: number;
   usedMoves: string[];
+  /** この試合での累計時間切れ回数（maxTimeouts 回目で敗北） */
+  timeoutCount: number;
 }
 
 /** Single turn evaluation and battle log entry */
@@ -41,12 +43,18 @@ export interface TurnLog {
   toxicityScore: number;
   rawScore: number;
   ethicsMultiplier: number;
+  /** ラウンド経過によるダメージボーナス倍率（R1〜2: 1.00, R3以降: +0.20/ラウンド） */
+  turnMultiplier: number;
+  /** 相手の直前ターン時間切れによる無防備カウンター倍率（通常: 1.00 / 無防備時: 2.50） */
+  skipBonusMultiplier: number;
   ethicsStatus: EthicsStatus;
   damage: number;
   defenderHpBefore: number;
   defenderHpAfter: number;
   commentary: string;
   provider: JudgeProviderType;
+  /** 時間切れによるスキップまたは2回目ペナルティ決着のログかどうか */
+  timedOut?: boolean;
   createdAt: string;
 }
 
@@ -59,6 +67,20 @@ export interface RoomState {
   maxTurns: number;
   turnNumber: number;
   currentTurn: PlayerSlot | null;
+  /** 1ターンの制限時間（秒、既定 30） */
+  turnTimeLimitSec: number;
+  /** 敗北となる累計時間切れ回数（既定 2） */
+  maxTimeouts: number;
+  /** 現在ターンのタイマー計測開始時刻（ISO8601、演出猶予込み。BATTLE中のみ非null） */
+  turnStartedAt: string | null;
+  /** 現在ターンの締切時刻（ISO8601。BATTLE中のみ非null） */
+  turnDeadlineAt: string | null;
+  /** 現在のラウンドで適用される経過ダメージボーナス倍率 */
+  currentTurnMultiplier: number;
+  /** 直前ターンで相手が時間切れし、現在の手番に無防備カウンター倍率が付与されているか */
+  skipBonusActive: boolean;
+  /** 現在ターンの無防備カウンター倍率（skipBonusActive=true なら 2.5、通常 1.0） */
+  skipBonusMultiplier: number;
   winner: PlayerSlot | "DRAW" | null;
   finishReason: FinishReason | null;
   players: {
@@ -100,10 +122,12 @@ export interface JoinRoomResponse {
   playerToken: string;
   matched: boolean;
   room: RoomState;
+  serverNow: string;
 }
 
 export interface RoomResponse {
   room: RoomState;
+  serverNow: string;
 }
 
 export interface AttackRequest {
@@ -114,6 +138,7 @@ export interface AttackRequest {
 export interface AttackResponse {
   turn: TurnLog;
   room: RoomState;
+  serverNow: string;
 }
 
 export interface LeaveRequest {
@@ -122,6 +147,7 @@ export interface LeaveRequest {
 
 export interface LeaveResponse {
   room: RoomState;
+  serverNow: string;
 }
 
 export interface CharactersResponse {
@@ -136,6 +162,7 @@ export interface JudgePreviewRequest {
   defenderId: number;
   moveName: string;
   turnNumber?: number;
+  skipBonus?: boolean;
   previousMoves?: string[];
 }
 
@@ -147,6 +174,8 @@ export interface JudgePreviewResponse {
   toxicityScore: number;
   rawScore: number;
   ethicsMultiplier: number;
+  turnMultiplier: number;
+  skipBonusMultiplier: number;
   ethicsStatus: EthicsStatus;
   damage: number;
   commentary: string;
@@ -158,5 +187,6 @@ export interface HealthResponse {
   characterCount: number;
   judgeProvider: JudgeProviderType;
   storageProvider: StorageProviderType;
+  warnings?: string[];
   timestamp: string;
 }

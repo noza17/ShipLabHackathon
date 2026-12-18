@@ -11,8 +11,8 @@ export async function GET(_req: Request, context: RouteContext) {
   await connection();
   try {
     const { roomId } = await context.params;
-    const room = await getPublicRoom(roomId);
-    return jsonOk<RoomResponse>({ room });
+    const result = await getPublicRoom(roomId);
+    return jsonOk<RoomResponse>(result);
   } catch (err) {
     return jsonError(err);
   }
