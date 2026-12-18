@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { serverNowMs } from "./api";
 
 /** ターン演出の段階。0: 技名 → 1: 審査 → 2: ヒット（ダメージ） → 3: 実況 */
 export type TurnPhase = 0 | 1 | 2 | 3;
@@ -94,4 +95,25 @@ export function useAnimatedNumber(target: number, durationMs = 700): number {
   }, [target, durationMs]);
 
   return value;
+}
+
+/**
+ * ターンの残り時間（秒、切り上げ）。締切がなければ null。
+ * 締切はサーバー時刻なので、応答から推定したサーバー時計で数える。
+ * ターン開始時刻（演出の猶予込み）より前は、制限時間いっぱいの値を返す。
+ */
+export function useTurnCountdown(deadlineAt: string | null, limitSec: number): number | null {
+  const [now, setNow] = useState(() => serverNowMs());
+
+  useEffect(() => {
+    if (!deadlineAt) return;
+    const id = setInterval(() => setNow(serverNowMs()), 250);
+    return () => clearInterval(id);
+  }, [deadlineAt]);
+
+  if (!deadlineAt) return null;
+  const deadlineMs = Date.parse(deadlineAt);
+  if (!Number.isFinite(deadlineMs)) return null;
+  const remaining = Math.ceil((deadlineMs - now) / 1000);
+  return Math.max(0, Math.min(limitSec, remaining));
 }

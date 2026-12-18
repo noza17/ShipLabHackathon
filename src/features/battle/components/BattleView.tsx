@@ -2,8 +2,8 @@
 
 import { useLayoutEffect, useState } from "react";
 import type { PlayerSlot, RoomState, TurnLog } from "@/types/game";
-import { otherSlot, playerLabel } from "../display";
-import type { TurnPhase } from "../hooks";
+import { bonusBreakdown, formatMultiplier, otherSlot, playerLabel } from "../display";
+import { useTurnCountdown, type TurnPhase } from "../hooks";
 import { CharacterCard } from "./CharacterCard";
 import { Icon } from "./Icon";
 import { AttackOverlay } from "./AttackOverlay";
@@ -56,6 +56,12 @@ export function BattleView({
     return () => setConfirming(false);
   }, []);
 
+  // 残り時間。演出中は数えない（サーバー側も演出の猶予ぶん開始を遅らせている）
+  const countdown = useTurnCountdown(
+    room.status === "BATTLE" && current === null ? room.turnDeadlineAt : null,
+    room.turnTimeLimitSec,
+  );
+
   const p2 = room.players.p2;
   if (!p2) return null;
 
@@ -71,11 +77,28 @@ export function BattleView({
   const me = mySlot ? players[mySlot] : null;
   const turnName = room.currentTurn ? playerLabel(room, room.currentTurn) : "";
 
+  // 次の攻撃にかかる倍率（ラウンドボーナス × 無防備カウンター）。演出中は room が先に進んでいるので出さない
+  const skipBonus = !finished && !animating && room.skipBonusActive;
+  const nextMultiplier = room.currentTurnMultiplier * (room.skipBonusActive ? room.skipBonusMultiplier : 1);
+  const showMultiplier = !finished && !animating && nextMultiplier > 1;
+  // あと 1 回の時間切れで負けになる
+  const lastChance = me !== null && me.timeoutCount >= room.maxTimeouts - 1;
+  const urgent = countdown !== null && countdown <= 10;
+
   let banner: string;
-  if (current) banner = current.attacker === mySlot ? "あなたの攻撃！" : `${playerLabel(room, current.attacker)} の攻撃！`;
-  else if (finished) banner = "決着！";
+  if (current) {
+    banner = current.timedOut
+      ? "時間切れ！"
+      : current.attacker === mySlot
+        ? "あなたの攻撃！"
+        : `${playerLabel(room, current.attacker)} の攻撃！`;
+  } else if (finished) banner = "決着！";
+  else if (skipBonus)
+    banner = isMyTurn
+      ? `無防備チャンス！ダメージ${formatMultiplier(room.skipBonusMultiplier)}`
+      : `${turnName} の無防備チャンス（${formatMultiplier(room.skipBonusMultiplier)}）`;
   else if (room.turns.length === 0) banner = `マッチング成立！先攻は ${isMyTurn ? "あなた" : turnName}`;
-  else if (isMyTurn) banner = "あなたのターン！";
+  else if (isMyTurn) banner = lastChance ? "あなたのターン！次の時間切れで負け" : "あなたのターン！";
   else banner = `${turnName} のターン`;
 
   // VS の下の表示。演出中はその攻撃の向き、それ以外は次に攻撃する側を示す
@@ -104,6 +127,22 @@ export function BattleView({
             <span className="inline-block size-2 shrink-0 rounded-full bg-secondary" aria-hidden />
             <span className="truncate font-headline text-label-lg">{banner}</span>
           </div>
+          {countdown !== null && (
+            <span
+              role="timer"
+              aria-label={`残り ${countdown} 秒`}
+              title={`1 ターン ${room.turnTimeLimitSec} 秒。時間切れ ${room.maxTimeouts} 回で負け`}
+              className={`ml-auto inline-flex shrink-0 items-center gap-0.5 rounded-sm px-gutter-xs font-display text-label-lg tabular-nums md:ml-gutter-xs ${
+                urgent
+                  ? "animate-pulse bg-white text-secondary ring-2 ring-secondary"
+                  : "bg-secondary text-on-secondary"
+              }`}
+            >
+              <Icon name="hourglass" className="size-3.5" />
+              {countdown}
+              <span className="font-label text-[10px]">秒</span>
+            </span>
+          )}
           {offline && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-secondary px-gutter-xs font-label text-label-sm text-on-secondary">
               <Icon name="wifiOff" className="size-3.5" />
@@ -189,6 +228,22 @@ export function BattleView({
               <span className="font-label text-[10px] leading-3 md:text-label-sm">！</span>
             )}
           </div>
+          {showMultiplier && (
+            <div
+              key={`${room.turnNumber}-${nextMultiplier}`}
+              title={bonusBreakdown(room.currentTurnMultiplier, room.skipBonusActive ? room.skipBonusMultiplier : 1).join("・")}
+              className={`flex animate-pop-in flex-col items-center rounded-sm border-2 border-outline-variant px-1 py-gutter-xs shadow-comic-sm md:px-gutter-sm ${
+                skipBonus ? "rotate-3 bg-secondary text-primary" : "bg-primary-container text-on-primary-container"
+              }`}
+            >
+              <span className="font-label text-[10px] leading-3 whitespace-nowrap md:text-label-sm">
+                {skipBonus ? "無防備" : "ダメージ"}
+              </span>
+              <span className="font-display text-label-lg leading-5 tabular-nums md:text-title-md">
+                {formatMultiplier(nextMultiplier)}
+              </span>
+            </div>
+          )}
         </div>
 
         <CharacterCard

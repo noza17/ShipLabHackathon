@@ -1,7 +1,18 @@
 "use client";
 
+import { SKIP_BONUS_MULTIPLIER } from "@/lib/scoring";
 import type { PlayerSlot, RoomState, TurnLog } from "@/types/game";
-import { ETHICS_META, formatNumber, getPlayer, isCritical, playerLabel } from "../display";
+import {
+  ETHICS_META,
+  bonusBreakdown,
+  formatMultiplier,
+  formatNumber,
+  getPlayer,
+  isCritical,
+  isTimeoutPenalty,
+  isTimeoutSkip,
+  playerLabel,
+} from "../display";
 import type { TurnPhase } from "../hooks";
 
 interface AttackOverlayProps {
@@ -39,6 +50,9 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
 
   const nameOf = (slot: PlayerSlot) => (mySlot && slot === mySlot ? "あなた" : playerLabel(room, slot));
   const visible: TurnPhase = current ? (phase ?? 0) : 0;
+  if (current?.timedOut) {
+    return <TimeoutOverlay room={room} turn={current} visible={visible} nameOf={nameOf} onSkip={onSkip} />;
+  }
   const out = current?.ethicsStatus === "OUT";
   const critical = current ? isCritical(current) : false;
   const defender = current ? getPlayer(room, current.defender) : null;
@@ -88,8 +102,20 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
               className={`animate-stamp rounded-sm border-2 border-outline-variant px-gutter-sm font-headline text-label-lg shadow-comic-sm ${ETHICS_META[current.ethicsStatus].badge}`}
             >
               {ETHICS_META[current.ethicsStatus].label}
-              {!out && current.ethicsMultiplier !== 1 && ` ×${current.ethicsMultiplier.toFixed(2)}`}
+              {!out && current.ethicsMultiplier !== 1 && ` ${formatMultiplier(current.ethicsMultiplier)}`}
             </span>
+            {!out && bonusBreakdown(current.turnMultiplier, current.skipBonusMultiplier).length > 0 && (
+              <span className="flex animate-pop-in flex-wrap justify-center gap-gutter-xs">
+                {bonusBreakdown(current.turnMultiplier, current.skipBonusMultiplier).map((part) => (
+                  <span
+                    key={part}
+                    className="rounded-sm border-2 border-outline-variant bg-secondary px-gutter-xs font-headline text-label-sm text-primary"
+                  >
+                    {part}
+                  </span>
+                ))}
+              </span>
+            )}
             <span
               className={`text-comic animate-pop-in font-display text-display-lg-mobile leading-none whitespace-nowrap md:text-display-lg ${
                 critical ? "text-primary" : "text-surface"
@@ -115,6 +141,103 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
         )}
 
         {current && <span className="font-label text-label-sm text-neutral-500">タップでスキップ</span>}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 時間切れのターンの演出。
+ * 1 回目: 時間切れした側のターンが飛ばされ、相手の次の攻撃が無防備カウンター（×2.5）になる。
+ * 2 回目: 相手の天罰カウンターで HP が 0 になり即敗北。
+ */
+function TimeoutOverlay({
+  room,
+  turn,
+  visible,
+  nameOf,
+  onSkip,
+}: {
+  room: RoomState;
+  turn: TurnLog;
+  visible: TurnPhase;
+  nameOf: (slot: PlayerSlot) => string;
+  onSkip: () => void;
+}) {
+  const penalty = isTimeoutPenalty(turn);
+  // 時間切れした側。スキップは attacker、天罰は defender
+  const loser = penalty ? turn.defender : turn.attacker;
+  const opponent = penalty ? turn.attacker : turn.defender;
+  // このターン時点で何回目の時間切れか（room は先に進んでいることがあるのでログから数える）
+  const timeoutCount = penalty
+    ? room.maxTimeouts
+    : room.turns.filter((t) => isTimeoutSkip(t) && t.attacker === loser && t.turnNumber <= turn.turnNumber).length;
+  // 次の相手の攻撃にかかる無防備倍率。もう攻撃済みならそのログ、まだなら room の値
+  const nextAttack = room.turns.find((t) => t.turnNumber > turn.turnNumber);
+  const counterMultiplier =
+    nextAttack?.skipBonusMultiplier ?? (room.skipBonusActive ? room.skipBonusMultiplier : SKIP_BONUS_MULTIPLIER);
+
+  return (
+    <section
+      aria-label="時間切れ"
+      aria-live="assertive"
+      onClick={onSkip}
+      className="absolute inset-0 z-30 flex animate-fade-in cursor-pointer items-center justify-center bg-secondary/55 p-gutter-md"
+    >
+      {penalty && visible === 2 && (
+        <span className="pointer-events-none absolute inset-0 animate-flash bg-white" aria-hidden />
+      )}
+
+      <div className="relative flex w-full max-w-sm flex-col items-center gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic-lg md:max-w-md md:p-gutter-lg">
+        <span className="rounded-sm bg-secondary px-gutter-sm font-label text-label-sm text-on-secondary">
+          TURN {turn.turnNumber} · 時間切れ {timeoutCount} / {room.maxTimeouts} 回目
+        </span>
+
+        <p className="animate-stamp mb-gutter-xs -rotate-3 rounded-sm border-2 border-outline-variant bg-error-container px-gutter-md py-gutter-xs font-display text-headline-lg text-on-error-container shadow-comic md:text-display-lg-mobile">
+          TIME UP!
+        </p>
+
+        <p className="font-headline text-title-md text-on-surface">
+          {nameOf(loser)} は技名が出てこなかった…
+        </p>
+
+        {visible >= 1 &&
+          (penalty ? (
+            <span className="animate-stamp rounded-sm border-2 border-outline-variant bg-secondary px-gutter-sm font-headline text-label-lg text-primary shadow-comic-sm">
+              {nameOf(opponent)} の天罰カウンター！
+            </span>
+          ) : (
+            <span className="animate-slide-up font-label text-label-lg text-on-surface-variant">
+              ターンは {nameOf(opponent)} へ
+            </span>
+          ))}
+
+        {visible >= 2 &&
+          (penalty ? (
+            <div className="flex flex-col items-center gap-gutter-xs">
+              <span className="text-comic animate-pop-in font-display text-display-lg-mobile leading-none whitespace-nowrap text-primary md:text-display-lg">
+                -{formatNumber(turn.damage)}
+              </span>
+              <span className="font-label text-label-sm text-on-surface-variant">
+                {nameOf(loser)} は {room.maxTimeouts} 回目の時間切れで敗北
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-gutter-xs">
+              <span className="animate-stamp rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-md py-gutter-xs font-headline text-headline-md text-on-primary-container shadow-comic">
+                無防備チャンス！ 次の攻撃 {formatMultiplier(counterMultiplier)}
+              </span>
+              <span className="font-label text-label-sm text-on-surface-variant">
+                {nameOf(loser)} はあと {room.maxTimeouts - timeoutCount} 回時間切れになると負け
+              </span>
+            </div>
+          ))}
+
+        {visible >= 3 && (
+          <p className="animate-fade-in font-body text-body-md text-pretty text-on-surface-variant">{turn.commentary}</p>
+        )}
+
+        <span className="font-label text-label-sm text-neutral-500">タップでスキップ</span>
       </div>
     </section>
   );

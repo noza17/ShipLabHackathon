@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlayerSlot, RoomState, TurnLog } from "@/types/game";
-import { ETHICS_META, formatNumber, playerLabel } from "../display";
+import { describeTurn, playerLabel } from "../display";
 import { Icon } from "./Icon";
 
 interface BattleLogProps {
@@ -15,7 +15,7 @@ interface BattleLogProps {
 /** バトル画面下のログ。直近 1 ターン分だけを白背景・グレー文字で表示する。 */
 export function BattleLog({ room, mySlot, lastTurn, className = "" }: BattleLogProps) {
   const nameOf = (slot: PlayerSlot) => (mySlot && slot === mySlot ? "あなた" : playerLabel(room, slot));
-  const out = lastTurn?.ethicsStatus === "OUT";
+  const line = lastTurn ? describeTurn(lastTurn, nameOf) : null;
 
   return (
     <section
@@ -30,13 +30,13 @@ export function BattleLog({ room, mySlot, lastTurn, className = "" }: BattleLogP
         <span className="font-label text-label-sm text-neutral-400 tabular-nums">{room.turns.length} 件</span>
       </header>
 
-      {lastTurn ? (
+      {lastTurn && line ? (
         <div className="flex flex-col gap-0.5 font-body text-label-sm text-neutral-500 md:text-label-lg">
           <p className="truncate">
-            TURN {lastTurn.turnNumber}・{nameOf(lastTurn.attacker)}「{out ? "■■■■■■" : lastTurn.moveName}」
+            TURN {lastTurn.turnNumber}・{line.head}
           </p>
           <p className="truncate">
-            {ETHICS_META[lastTurn.ethicsStatus].label}・{out ? "ダメージなし" : `${formatNumber(lastTurn.damage)} ダメージ`}
+            {line.result}
             {"　"}
             {lastTurn.commentary}
           </p>

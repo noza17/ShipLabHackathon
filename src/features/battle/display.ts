@@ -48,7 +48,30 @@ export function playerLabel(room: RoomState, slot: PlayerSlot): string {
 }
 
 export function isCritical(turn: TurnLog): boolean {
-  return turn.ethicsStatus !== "OUT" && (turn.ogiriScore >= 0.85 || turn.damage >= 8000);
+  return !turn.timedOut && turn.ethicsStatus !== "OUT" && (turn.ogiriScore >= 0.85 || turn.damage >= 8000);
+}
+
+/** 1 回目の時間切れ（ターンを飛ばされただけ。attacker が時間切れした側） */
+export function isTimeoutSkip(turn: TurnLog): boolean {
+  return turn.timedOut === true && turn.damage === 0;
+}
+
+/** 2 回目の時間切れ（天罰カウンターで即敗北。defender が時間切れした側） */
+export function isTimeoutPenalty(turn: TurnLog): boolean {
+  return turn.timedOut === true && turn.damage > 0;
+}
+
+/** 倍率を「×1.2」「×2.5」の形にする（小数 2 桁まで、末尾の 0 は落とす） */
+export function formatMultiplier(m: number): string {
+  return `×${Number(m.toFixed(2))}`;
+}
+
+/** ラウンドボーナス・無防備カウンターのうち、かかった（1 でない）ものの内訳 */
+export function bonusBreakdown(turnMultiplier: number, skipBonusMultiplier: number): string[] {
+  const parts: string[] = [];
+  if (turnMultiplier > 1) parts.push(`ラウンド${formatMultiplier(turnMultiplier)}`);
+  if (skipBonusMultiplier > 1) parts.push(`無防備${formatMultiplier(skipBonusMultiplier)}`);
+  return parts;
 }
 
 export function formatNumber(n: number): string {
@@ -79,6 +102,29 @@ export function computeDisplayHp(
   return hp;
 }
 
+/**
+ * ログ 1 行分の文言。head は「誰が何をしたか」、result は判定とダメージ。
+ * 時間切れのターンは技名ではなく時間切れとして書く。
+ */
+export function describeTurn(turn: TurnLog, nameOf: (slot: PlayerSlot) => string): { head: string; result: string } {
+  if (isTimeoutPenalty(turn)) {
+    return {
+      head: `${nameOf(turn.defender)} 時間切れ → ${nameOf(turn.attacker)} の天罰カウンター`,
+      result: `${formatNumber(turn.damage)} ダメージで決着`,
+    };
+  }
+  if (isTimeoutSkip(turn)) {
+    return { head: `${nameOf(turn.attacker)} 時間切れ（ターンスキップ）`, result: "ダメージなし" };
+  }
+  const out = turn.ethicsStatus === "OUT";
+  const bonus = out ? [] : bonusBreakdown(turn.turnMultiplier, turn.skipBonusMultiplier);
+  const damage = out ? "ダメージなし" : `${formatNumber(turn.damage)} ダメージ`;
+  return {
+    head: `${nameOf(turn.attacker)}「${out ? "■■■■■■" : turn.moveName}」`,
+    result: `${ETHICS_META[turn.ethicsStatus].label}・${damage}${bonus.length > 0 ? `（${bonus.join("・")}）` : ""}`,
+  };
+}
+
 export interface PlayerStats {
   totalDamage: number;
   bestTurn: TurnLog | null;
@@ -88,7 +134,8 @@ export interface PlayerStats {
 }
 
 export function collectStats(turns: TurnLog[], slot: PlayerSlot): PlayerStats {
-  const mine = turns.filter((t) => t.attacker === slot);
+  // 時間切れのターン（スキップ・天罰カウンター）は技を出していないので成績に数えない
+  const mine = turns.filter((t) => t.attacker === slot && !t.timedOut);
   let bestTurn: TurnLog | null = null;
   for (const t of mine) {
     if (!bestTurn || t.damage > bestTurn.damage) bestTurn = t;

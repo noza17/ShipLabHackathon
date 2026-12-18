@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { PlayerSlot, RoomState } from "@/types/game";
-import { ETHICS_META, collectStats, formatNumber, otherSlot, playerLabel } from "../display";
+import { collectStats, describeTurn, formatNumber, otherSlot, playerLabel } from "../display";
 import { CharacterCard } from "./CharacterCard";
 import { Icon } from "./Icon";
 
@@ -29,6 +29,10 @@ function reasonText(room: RoomState): string {
       return winner && winner !== "DRAW" ? `${playerLabel(room, otherSlot(winner))} が降参しました。` : "降参で決着しました。";
     case "CANCELLED":
       return "マッチングはキャンセルされました。";
+    case "TIMEOUT":
+      return winner && winner !== "DRAW"
+        ? `${playerLabel(room, otherSlot(winner))} が ${room.maxTimeouts} 回時間切れになり、${winnerName} の勝利です。`
+        : "時間切れで決着しました。";
     default:
       return "";
   }
@@ -47,13 +51,18 @@ export function ResultView({ room, mySlot }: { room: RoomState; mySlot: PlayerSl
   const tagFor = (slot: PlayerSlot) => (mySlot ? (slot === mySlot ? "あなた" : "あいて") : slot.toUpperCase());
   const nameOf = (slot: PlayerSlot) => (mySlot && slot === mySlot ? "あなた" : playerLabel(room, slot));
 
-  const best = [...room.turns].sort((a, b) => b.damage - a.damage)[0];
+  // 時間切れの天罰カウンターは技ではないのでベストバウトから外す
+  const best = room.turns.filter((t) => !t.timedOut).sort((a, b) => b.damage - a.damage)[0];
   const stats = { p1: collectStats(room.turns, "p1"), p2: collectStats(room.turns, "p2") };
   const rows: [string, (s: PlayerSlot) => string][] = [
     ["与ダメージ", (s) => formatNumber(stats[s].totalDamage)],
     ["最大ダメージ", (s) => formatNumber(stats[s].bestTurn?.damage ?? 0)],
     ["会心/毒舌/違反", (s) => `${stats[s].criticalCount}/${stats[s].edgyCount}/${stats[s].outCount}`],
   ];
+  const timeoutsOf = (s: PlayerSlot) => (s === "p1" ? room.players.p1.timeoutCount : (p2?.timeoutCount ?? 0));
+  if (timeoutsOf("p1") + timeoutsOf("p2") > 0) {
+    rows.push(["時間切れ", (s) => `${timeoutsOf(s)} 回`]);
+  }
 
   const winnerSlot = room.winner && room.winner !== "DRAW" ? room.winner : null;
   const renderCard = (slot: PlayerSlot) => {
@@ -160,11 +169,10 @@ export function ResultView({ room, mySlot }: { room: RoomState; mySlot: PlayerSl
               )}
               <ol className="flex flex-col border-t border-neutral-200 pt-gutter-xs">
                 {room.turns.map((t) => {
-                  const out = t.ethicsStatus === "OUT";
+                  const line = describeTurn(t, nameOf);
                   return (
                     <li key={t.turnNumber} className="break-all">
-                      TURN {t.turnNumber}・{nameOf(t.attacker)}「{out ? "■■■■■■" : t.moveName}」 {ETHICS_META[t.ethicsStatus].label}・
-                      {out ? "ダメージなし" : `${formatNumber(t.damage)} ダメージ`}
+                      TURN {t.turnNumber}・{line.head} {line.result}
                     </li>
                   );
                 })}

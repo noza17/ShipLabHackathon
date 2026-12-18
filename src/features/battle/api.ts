@@ -28,8 +28,29 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
+/**
+ * サーバー時計とのずれ（サーバー時刻 − 端末時刻, ms）。ターンの締切はサーバー時刻で来るので、
+ * 応答の serverNow から推定して、端末の時計が狂っていても残り時間を正しく出す。
+ */
+let serverClockOffsetMs = 0;
+
+/** サーバー時刻の推定値（ms） */
+export function serverNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
+function recordServerNow(data: unknown, sentAt: number, receivedAt: number) {
+  const serverNow = (data as { serverNow?: unknown } | null)?.serverNow;
+  if (typeof serverNow !== "string") return;
+  const serverMs = Date.parse(serverNow);
+  if (!Number.isFinite(serverMs)) return;
+  // 往復の真ん中でサーバーが時刻を刻んだとみなす
+  serverClockOffsetMs = serverMs - (sentAt + receivedAt) / 2;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
+  const sentAt = Date.now();
   try {
     res = await fetch(path, { ...init, cache: "no-store" });
   } catch (err) {
@@ -37,7 +58,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ClientApiError(0, "NETWORK_ERROR", "通信に失敗しました。接続を確認してください。");
   }
 
+  const receivedAt = Date.now();
   const data = (await res.json().catch(() => null)) as T | ApiErrorResponse | null;
+  if (res.ok) recordServerNow(data, sentAt, receivedAt);
 
   if (!res.ok) {
     const body = data as ApiErrorResponse | null;
