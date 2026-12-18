@@ -1,26 +1,213 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-syne), var(--font-mplus), sans-serif;
+  --font-headline: var(--font-mplus), sans-serif;
+  --font-title: var(--font-mplus), sans-serif;
+  --font-body: var(--font-mplus), sans-serif;
+  --font-sans: var(--font-mplus), ui-sans-serif, system-ui, sans-serif;
+  --font-label: var(--font-plex-mono), var(--font-mplus), monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  /* ---- Color tokens (comic broadcast) ---- */
+  --color-primary: #ffe500;
+  --color-on-primary: #111111;
+  --color-primary-container: #ffe500;
+  --color-on-primary-container: #111111;
+  --color-secondary: #111111;
+  --color-on-secondary: #ffe500;
+  --color-secondary-container: #111111;
+  --color-on-secondary-container: #ffe500;
+  --color-tertiary: #ffd600;
+  --color-on-tertiary: #111111;
+  --color-error: #111111;
+  --color-on-error: #ffffff;
+  --color-error-container: #111111;
+  --color-on-error-container: #ffe500;
+  --color-background: #ffffff;
+  --color-on-background: #111111;
+  --color-surface: #ffffff;
+  --color-surface-container-lowest: #111111;
+  --color-surface-container-low: #fffdf2;
+  --color-surface-container: #ffffff;
+  --color-surface-container-high: #fef9c3;
+  --color-surface-container-highest: #ffe500;
+  --color-on-surface: #111111;
+  --color-on-surface-variant: #333333;
+  --color-outline: #4a4a4a;
+  --color-outline-variant: #111111;
+
+  /* ---- Radius ---- */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* ---- Spacing ---- */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-page-margin: 24px;
+
+  /* ---- Type scale ---- */
+  --text-display-lg: 40px;
+  --text-display-lg--line-height: 44px;
+  --text-display-lg--letter-spacing: -0.5px;
+  --text-display-lg--font-weight: 800;
+  --text-display-lg-mobile: 28px;
+  --text-display-lg-mobile--line-height: 32px;
+  --text-display-lg-mobile--letter-spacing: -0.25px;
+  --text-display-lg-mobile--font-weight: 800;
+  --text-headline-lg: 24px;
+  --text-headline-lg--line-height: 32px;
+  --text-headline-lg--letter-spacing: -0.2px;
+  --text-headline-lg--font-weight: 800;
+  --text-headline-md: 18px;
+  --text-headline-md--line-height: 26px;
+  --text-headline-md--font-weight: 700;
+  --text-title-md: 15px;
+  --text-title-md--line-height: 22px;
+  --text-title-md--font-weight: 700;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 22px;
+  --text-body-md--font-weight: 500;
+  --text-label-lg: 13px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--letter-spacing: 0.2px;
+  --text-label-lg--font-weight: 700;
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 16px;
+  --text-label-sm--letter-spacing: 0.4px;
+  --text-label-sm--font-weight: 600;
+
+  /* ---- Elevation (hard comic shadows) ---- */
+  --shadow-comic: 4px 4px 0px #111111;
+  --shadow-comic-sm: 3px 3px 0px #111111;
+  --shadow-comic-lg: 6px 6px 0px #111111;
+
+  /* ---- Motion ---- */
+  --ease-press: ease-out;
+  --ease-turn-shift: cubic-bezier(0.2, 0, 0, 1);
+
+  --animate-pop-in: pop-in 0.38s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  --animate-stamp: stamp 0.42s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  --animate-slide-up: slide-up 0.3s cubic-bezier(0.2, 0, 0, 1) both;
+  --animate-fade-in: fade-in 0.2s ease-out both;
+  --animate-shake: shake 0.45s ease-in-out;
+  --animate-flash: flash 0.6s ease-out both;
+  --animate-bob: bob 1.2s ease-in-out infinite;
+
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  @keyframes stamp {
+    from {
+      opacity: 0;
+      transform: scale(2.2) rotate(-12deg);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) rotate(-4deg);
+    }
+  }
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes shake {
+    0%,
+    100% {
+      transform: translate(0, 0);
+    }
+    20% {
+      transform: translate(-10px, 2px) rotate(-1deg);
+    }
+    40% {
+      transform: translate(9px, -2px) rotate(1deg);
+    }
+    60% {
+      transform: translate(-6px, 1px);
+    }
+    80% {
+      transform: translate(4px, 0);
+    }
+  }
+  @keyframes flash {
+    from {
+      opacity: 0.9;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes bob {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-2px);
+    }
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--color-background);
+  background-image: radial-gradient(rgba(17, 17, 17, 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: var(--color-on-surface);
+}
+
+/* 黒フチ＋ずらし影の漫画風文字（ダメージ数値など） */
+.text-comic {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.12em #111111;
+  text-shadow: 0.07em 0.07em 0 #111111;
+}
+
+/* 危険域を示す黄黒の斜線 */
+.bg-hazard {
+  background-image: repeating-linear-gradient(-45deg, #ffe500 0 6px, #111111 6px 12px);
+}
+
+/* 漫画の集中線風の背景（演出用） */
+.bg-burst {
+  background-image: repeating-conic-gradient(
+    from 0deg at 50% 45%,
+    rgba(255, 229, 0, 0.16) 0deg 6deg,
+    transparent 6deg 14deg
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
