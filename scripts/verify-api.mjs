@@ -87,7 +87,23 @@ async function run() {
       assert.equal(res.json.ethicsStatus, tc.expectedStatus, `Status mismatch for ${tc.moveName}`);
       assert.ok(tc.check(res.json), `Check failed for ${tc.moveName}: ${JSON.stringify(res.json)}`);
     }
-    console.log("  [PASS] POST /api/judge/preview (SAFE/EDGY_BONUS/WARNING/OUT/GOD)");
+    // Turn-scaled & skip-bonus preview
+    const r5Preview = await req("POST", "/api/judge/preview", {
+      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 9 },
+    });
+    assert.equal(r5Preview.status, 200);
+    assert.equal(r5Preview.json.turnMultiplier, 1.6);
+    assert.equal(r5Preview.json.skipBonusMultiplier, 1);
+    assert.equal(r5Preview.json.damage, 16000);
+
+    const skipPreview = await req("POST", "/api/judge/preview", {
+      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 1, skipBonus: true },
+    });
+    assert.equal(skipPreview.status, 200);
+    assert.equal(skipPreview.json.skipBonusMultiplier, 2.5);
+    assert.equal(skipPreview.json.damage, 25000);
+
+    console.log("  [PASS] POST /api/judge/preview (SAFE/EDGY_BONUS/WARNING/OUT/GOD/TURN_BONUS/SKIP_BONUS)");
   }
 
   // 4. Full 1v1 matchmaking + battle + errors + KO
@@ -121,6 +137,11 @@ async function run() {
     assert.equal(p2Join.json.roomId, roomId);
     assert.equal(p2Join.json.playerSlot, "p2");
     assert.equal(p2Join.json.room.status, "BATTLE");
+    assert.equal(p2Join.json.room.maxTimeouts, 2);
+    assert.equal(p2Join.json.room.currentTurnMultiplier, 1);
+    assert.equal(p2Join.json.room.skipBonusActive, false);
+    assert.ok(typeof p2Join.json.room.turnDeadlineAt === "string");
+    assert.ok(typeof p2Join.json.serverNow === "string");
     assert.notEqual(
       p2Join.json.room.players.p1.character.id,
       p2Join.json.room.players.p2.character.id,
@@ -179,16 +200,18 @@ async function run() {
       assert.equal(dup.json.error.code, "DUPLICATE_MOVE");
     }
 
-    // Finish battle via #god attacks (10,000 dmg each)
+    // Finish battle via #god attacks (10,000 * turnMultiplier dmg each)
     let step = 1;
     while (room.status === "BATTLE" && step <= 10) {
       const active = room.currentTurn;
+      const expectedMultiplier = room.currentTurnMultiplier;
       const res = await req("POST", `/api/rooms/${roomId}/attack`, {
         headers: { "X-Player-Token": tokenBySlot[active] },
         body: { moveName: `決着フィニッシュ${step} #god` },
       });
       assert.equal(res.status, 200);
-      assert.equal(res.json.turn.damage, 10000);
+      assert.equal(res.json.turn.turnMultiplier, expectedMultiplier);
+      assert.equal(res.json.turn.damage, Math.round(10000 * expectedMultiplier));
       room = res.json.room;
       step += 1;
     }
@@ -241,6 +264,79 @@ async function run() {
     assert.equal(surrender.json.room.winner, "p2");
 
     console.log("  [PASS] Cancel waiting room & Surrender flow");
+  }
+
+  // 6. Turn timeout flow (runs automatically when TURN_TIME_LIMIT_SEC <= 5 on the test server)
+  {
+    const code = `タイムアウトテスト_${Date.now()}`;
+    const p1 = await req("POST", "/api/rooms/join", { body: { passcode: code, playerName: "長考マン" } });
+    const p2 = await req("POST", "/api/rooms/join", { body: { passcode: code, playerName: "即打ちマン" } });
+    const limitSec = p2.json.room.turnTimeLimitSec;
+
+    if (limitSec <= 5) {
+      const roomId = p2.json.roomId;
+      const tokens = { p1: p1.json.playerToken, p2: p2.json.playerToken };
+      let room = p2.json.room;
+      const victimSlot = room.currentTurn;
+      const punisherSlot = victimSlot === "p1" ? "p2" : "p1";
+
+      // Wait until turn 1 expires
+      const waitMs1 = Math.max(0, Date.parse(room.turnDeadlineAt) - Date.now()) + 300;
+      await new Promise((r) => setTimeout(r, waitMs1));
+
+      // Late attack by victim should return 409 TURN_TIMED_OUT and trigger 1st skip
+      const lateAttack = await req("POST", `/api/rooms/${roomId}/attack`, {
+        headers: { "X-Player-Token": tokens[victimSlot] },
+        body: { moveName: "ギリギリ間に合わなかった技" },
+      });
+      assert.equal(lateAttack.status, 409);
+      assert.equal(lateAttack.json.error.code, "TURN_TIMED_OUT");
+
+      // Poll confirms skip + 2.5x skip bonus active for opponent
+      const afterSkip = await req("GET", `/api/rooms/${roomId}`);
+      room = afterSkip.json.room;
+      assert.equal(room.status, "BATTLE");
+      assert.equal(room.currentTurn, punisherSlot);
+      assert.equal(room.players[victimSlot].timeoutCount, 1);
+      assert.equal(room.skipBonusActive, true);
+      assert.equal(room.skipBonusMultiplier, 2.5);
+      assert.equal(room.turns.at(-1).timedOut, true);
+      assert.equal(room.turns.at(-1).damage, 0);
+
+      // Opponent attacks with #suberi -> gets 2.5x boosted damage (still won't KO so we can test 2nd timeout)
+      const counter = await req("POST", `/api/rooms/${roomId}/attack`, {
+        headers: { "X-Player-Token": tokens[punisherSlot] },
+        body: { moveName: "無防備追撃 #suberi" },
+      });
+      assert.equal(counter.status, 200);
+      assert.equal(counter.json.turn.skipBonusMultiplier, 2.5);
+      assert.ok(counter.json.turn.damage >= 600, `Expected boosted #suberi damage >= 600, got ${counter.json.turn.damage}`);
+      assert.match(counter.json.turn.commentary, /無防備カウンター/);
+      room = counter.json.room;
+      assert.equal(room.skipBonusActive, false);
+      assert.equal(room.currentTurn, victimSlot);
+
+      // Wait until victim's 2nd turn expires -> GET polling resolves 2nd timeout -> 99,999 damage & TIMEOUT defeat
+      const waitMs2 = Math.max(0, Date.parse(room.turnDeadlineAt) - Date.now()) + 300;
+      await new Promise((r) => setTimeout(r, waitMs2));
+
+      const afterSecond = await req("GET", `/api/rooms/${roomId}`);
+      room = afterSecond.json.room;
+      assert.equal(room.status, "FINISHED");
+      assert.equal(room.finishReason, "TIMEOUT");
+      assert.equal(room.winner, punisherSlot);
+      assert.equal(room.players[victimSlot].timeoutCount, 2);
+      assert.equal(room.players[victimSlot].currentHp, 0);
+      const finalTurn = room.turns.at(-1);
+      assert.equal(finalTurn.timedOut, true);
+      assert.equal(finalTurn.attacker, punisherSlot);
+      assert.equal(finalTurn.defender, victimSlot);
+      assert.ok(finalTurn.damage >= 99999);
+
+      console.log("  [PASS] Turn timeout flow (1st skip + 2.5x bonus -> 2nd timeout 99,999 KO/TIMEOUT)");
+    } else {
+      console.log(`  [SKIP] Turn timeout E2E (TURN_TIME_LIMIT_SEC=${limitSec}s > 5s; run with TURN_TIME_LIMIT_SEC=2 to test)`);
+    }
   }
 
   console.log("ALL E2E API TESTS PASSED!");

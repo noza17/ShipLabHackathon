@@ -5,6 +5,40 @@ import type { RoomStore } from "./types";
 
 const WAITING_TTL_SEC = 15 * 60; // 15 minutes
 const ROOM_TTL_SEC = 2 * 60 * 60; // 2 hours
+const DEFAULT_REDIS_TIMEOUT_MS = 5000;
+
+export interface RedisCredentials {
+  url: string;
+  token: string;
+  source: "UPSTASH_REDIS_REST" | "KV_REST_API";
+}
+
+/**
+ * Upstash Redis REST / Vercel KV の認証情報を解決する。
+ * Vercel Marketplace 経由で Upstash Redis を連携した場合、
+ * UPSTASH_REDIS_REST_* または KV_REST_API_* のどちらで付与されても自動認識する。
+ */
+export function resolveRedisCredentials(): RedisCredentials | null {
+  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim().replace(/\/+$/, "");
+  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (upstashUrl && upstashToken) {
+    return { url: upstashUrl, token: upstashToken, source: "UPSTASH_REDIS_REST" };
+  }
+
+  const kvUrl = process.env.KV_REST_API_URL?.trim().replace(/\/+$/, "");
+  const kvToken = process.env.KV_REST_API_TOKEN?.trim();
+  if (kvUrl && kvToken) {
+    return { url: kvUrl, token: kvToken, source: "KV_REST_API" };
+  }
+
+  return null;
+}
+
+function getRedisTimeoutMs(): number {
+  const parsed = Number.parseInt(process.env.REDIS_TIMEOUT_MS || "", 10);
+  if (Number.isFinite(parsed) && parsed >= 500) return parsed;
+  return DEFAULT_REDIS_TIMEOUT_MS;
+}
 
 const COMPARE_AND_DELETE_LUA = `
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -17,40 +51,54 @@ end
 export class UpstashRedisRoomStore implements RoomStore {
   readonly providerType = "redis" as const;
 
-  private getConfig(): { url: string; token: string } {
-    const url = process.env.UPSTASH_REDIS_REST_URL?.trim().replace(/\/+$/, "");
-    const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-    if (!url || !token) {
+  private getConfig(): RedisCredentials {
+    const creds = resolveRedisCredentials();
+    if (!creds) {
       throw new ApiError(
         503,
         "REDIS_NOT_CONFIGURED",
-        "UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN が未設定です。",
+        "UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN（または KV_REST_API_URL / KV_REST_API_TOKEN）が未設定です。",
       );
     }
-    return { url, token };
+    return creds;
   }
 
   private async command<T = unknown>(args: Array<string | number>): Promise<T> {
     const { url, token } = this.getConfig();
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(args),
-      cache: "no-store",
-    });
+    const controller = new AbortController();
+    const timeoutMs = getRedisTimeoutMs();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    if (!res.ok) {
-      throw new ApiError(502, "STORE_ERROR", `Redis RESTエラー (HTTP ${res.status})`);
-    }
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(args),
+        cache: "no-store",
+        signal: controller.signal,
+      });
 
-    const payload = (await res.json()) as { result?: T; error?: string };
-    if (payload.error) {
-      throw new ApiError(502, "STORE_ERROR", `Redisコマンドエラー: ${payload.error}`);
+      if (!res.ok) {
+        throw new ApiError(502, "STORE_ERROR", `Redis RESTエラー (HTTP ${res.status})`);
+      }
+
+      const payload = (await res.json()) as { result?: T; error?: string };
+      if (payload.error) {
+        throw new ApiError(502, "STORE_ERROR", `Redisコマンドエラー: ${payload.error}`);
+      }
+      return payload.result as T;
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new ApiError(504, "STORE_TIMEOUT", "Redis への接続がタイムアウトしました。");
+      }
+      throw new ApiError(502, "STORE_ERROR", "Redis への通信に失敗しました。");
+    } finally {
+      clearTimeout(timer);
     }
-    return payload.result as T;
   }
 
   private roomKey(roomId: string): string {

@@ -2,7 +2,7 @@ import { normalizeMoveName } from "@/lib/battle";
 import { getCharacterById } from "@/lib/characters";
 import { ApiError, jsonError, jsonOk, parseJsonBody } from "@/lib/errors";
 import { evaluateMove } from "@/lib/judge";
-import { calculateDamage } from "@/lib/scoring";
+import { SKIP_BONUS_MULTIPLIER, calculateDamage } from "@/lib/scoring";
 import type { JudgePreviewRequest, JudgePreviewResponse } from "@/types/game";
 
 export async function POST(req: Request) {
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
       typeof body.turnNumber === "number" && Number.isInteger(body.turnNumber) && body.turnNumber >= 1
         ? body.turnNumber
         : 1;
+    const skipBonusMultiplier = body.skipBonus === true ? SKIP_BONUS_MULTIPLIER : 1;
     const previousMoves = Array.isArray(body.previousMoves)
       ? body.previousMoves.filter((m): m is string => typeof m === "string")
       : [];
@@ -38,11 +39,10 @@ export async function POST(req: Request) {
       previousMoves,
     });
 
-    const scored = calculateDamage(
-      judgeResult.ogiriScore,
-      judgeResult.toxicityScore,
-      moveName,
-    );
+    const scored = calculateDamage(judgeResult.ogiriScore, judgeResult.toxicityScore, moveName, {
+      turnNumber,
+      skipBonusMultiplier,
+    });
 
     const response: JudgePreviewResponse = {
       attacker,
@@ -52,6 +52,8 @@ export async function POST(req: Request) {
       toxicityScore: scored.toxicityScore,
       rawScore: scored.rawScore,
       ethicsMultiplier: scored.ethicsMultiplier,
+      turnMultiplier: scored.turnMultiplier,
+      skipBonusMultiplier: scored.skipBonusMultiplier,
       ethicsStatus: scored.ethicsStatus,
       damage: scored.damage,
       commentary: judgeResult.commentary,
