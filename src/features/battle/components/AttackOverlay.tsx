@@ -8,12 +8,14 @@ import {
   formatMultiplier,
   formatNumber,
   getPlayer,
+  isBigHit,
   isCritical,
   isTimeoutPenalty,
   isTimeoutSkip,
   playerLabel,
 } from "../display";
 import type { TurnPhase } from "../hooks";
+import { BigDamageBurst } from "./Effects";
 
 interface AttackOverlayProps {
   room: RoomState;
@@ -71,6 +73,9 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
       {current && visible === 2 && !out && (
         <span className="pointer-events-none absolute inset-0 animate-flash bg-white" aria-hidden />
       )}
+
+      {/* 3000 以上の大ダメージは画面全体を覆う */}
+      {current && visible === 2 && isBigHit(current) && <BigDamageBurst damage={current.damage} />}
 
       <div className="relative flex w-full max-w-sm flex-col items-center gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic-lg md:max-w-md md:p-gutter-lg">
         <span className="rounded-sm bg-secondary px-gutter-sm font-label text-label-sm text-on-secondary">
@@ -187,6 +192,7 @@ function TimeoutOverlay({
       {penalty && visible === 2 && (
         <span className="pointer-events-none absolute inset-0 animate-flash bg-white" aria-hidden />
       )}
+      {penalty && visible === 2 && <BigDamageBurst damage={turn.damage} label="天罰カウンター！！" />}
 
       <div className="relative flex w-full max-w-sm flex-col items-center gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic-lg md:max-w-md md:p-gutter-lg">
         <span className="rounded-sm bg-secondary px-gutter-sm font-label text-label-sm text-on-secondary">

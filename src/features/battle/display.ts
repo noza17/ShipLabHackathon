@@ -47,6 +47,14 @@ export function playerLabel(room: RoomState, slot: PlayerSlot): string {
   return getPlayer(room, slot)?.name ?? (slot === "p1" ? "プレイヤー1" : "プレイヤー2");
 }
 
+/** これ以上のダメージで画面全体を覆う大ダメージ演出を出す */
+export const BIG_DAMAGE_THRESHOLD = 3000;
+
+/** 画面全体を覆う大ダメージ演出の対象か（コンプラ違反・1 回目の時間切れは除く） */
+export function isBigHit(turn: TurnLog): boolean {
+  return turn.ethicsStatus !== "OUT" && turn.damage >= BIG_DAMAGE_THRESHOLD;
+}
+
 export function isCritical(turn: TurnLog): boolean {
   return !turn.timedOut && turn.ethicsStatus !== "OUT" && (turn.ogiriScore >= 0.85 || turn.damage >= 8000);
 }

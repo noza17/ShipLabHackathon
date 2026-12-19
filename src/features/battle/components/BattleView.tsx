@@ -4,9 +4,11 @@ import { useLayoutEffect, useState } from "react";
 import type { PlayerSlot, RoomState, TurnLog } from "@/types/game";
 import { bonusBreakdown, formatMultiplier, otherSlot, playerLabel } from "../display";
 import { useTurnCountdown, type TurnPhase } from "../hooks";
+import { FINAL_COUNTDOWN_SEC, useBattleSounds } from "../useBattleSounds";
 import { CharacterCard } from "./CharacterCard";
 import { Icon } from "./Icon";
 import { AttackOverlay } from "./AttackOverlay";
+import { FinalCountdown, SoundToggle } from "./Effects";
 import { BattleLog } from "./BattleLog";
 import { MoveInput } from "./MoveInput";
 
@@ -62,6 +64,8 @@ export function BattleView({
     room.turnTimeLimitSec,
   );
 
+  useBattleSounds({ battling: room.status === "BATTLE", current, phase, countdown });
+
   const p2 = room.players.p2;
   if (!p2) return null;
 
@@ -84,6 +88,9 @@ export function BattleView({
   // あと 1 回の時間切れで負けになる
   const lastChance = me !== null && me.timeoutCount >= room.maxTimeouts - 1;
   const urgent = countdown !== null && countdown <= 10;
+  // 残り 5 秒からは画面中央に大きく秒読みを出す
+  const finalCount =
+    !finished && !animating && countdown !== null && countdown > 0 && countdown <= FINAL_COUNTDOWN_SEC ? countdown : null;
 
   let banner: string;
   if (current) {
@@ -152,6 +159,7 @@ export function BattleView({
         </div>
 
         <div className="order-2 flex min-w-0 items-center gap-gutter-xs md:order-3">
+          <SoundToggle />
           <span
             title="あいことば"
             className="inline-flex h-9 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm text-on-surface shadow-comic-sm"
@@ -275,6 +283,8 @@ export function BattleView({
 
       {/* バトルログ（直近 1 ターン） */}
       <BattleLog room={room} mySlot={mySlot} lastTurn={lastTurn} />
+
+      {finalCount !== null && <FinalCountdown seconds={finalCount} mine={isMyTurn} />}
 
       {/* 攻撃演出（技名・審査・ダメージを画面の上に重ねる） */}
       <AttackOverlay

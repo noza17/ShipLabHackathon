@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import type { PlayerSlot, RoomState } from "@/types/game";
 import { collectStats, describeTurn, formatNumber, otherSlot, playerLabel } from "../display";
+import { sfx } from "../sound";
 import { CharacterCard } from "./CharacterCard";
 import { Icon } from "./Icon";
 
@@ -44,6 +46,12 @@ function reasonText(room: RoomState): string {
  */
 export function ResultView({ room, mySlot }: { room: RoomState; mySlot: PlayerSlot | null }) {
   const { title, win } = headline(room, mySlot);
+  const cancelled = room.finishReason === "CANCELLED";
+
+  // 勝敗のジングル（観戦時・キャンセル時は鳴らさない）
+  useEffect(() => {
+    if (mySlot && !cancelled) sfx.result(win);
+  }, [mySlot, cancelled, win]);
   const p2 = room.players.p2;
   const leftSlot: PlayerSlot = mySlot ?? "p1";
   const rightSlot = otherSlot(leftSlot);

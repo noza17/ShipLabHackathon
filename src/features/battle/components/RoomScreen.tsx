@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 import { attack, isApiError, leaveRoom } from "../api";
 import { computeDisplayHp, lastTurnNumber } from "../display";
 import { usePrefersReducedMotion, useTurnPhase } from "../hooks";
-import { clearPlayerSession, usePlayerSession } from "../session";
+import { clearPlayerSession, markRevealSeen, usePlayerSession, useRevealSeen } from "../session";
 import { useRoomSync } from "../useRoomSync";
 import { BattleView } from "./BattleView";
+import { CharacterReveal } from "./CharacterReveal";
 import { ResultView } from "./ResultView";
 import { WaitingView } from "./WaitingView";
 
@@ -35,6 +36,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 
   const token = session?.playerToken ?? null;
   const mySlot = session?.playerSlot ?? null;
+  const revealSeen = useRevealSeen(roomId, mySlot);
 
   const handleAttack = useCallback(
     async (moveName: string): Promise<boolean> => {
@@ -162,9 +164,21 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     );
   }
 
+  // 自分のキャラが決まったときの登場演出（このタブで 1 回だけ）
+  const myPlayer = mySlot ? (mySlot === "p1" ? room.players.p1 : room.players.p2) : null;
+  const showReveal = mySlot !== null && myPlayer !== null && revealSeen === false && room.status !== "FINISHED";
+
   return (
     <>
       {view}
+
+      {showReveal && (
+        <CharacterReveal
+          player={myPlayer}
+          reducedMotion={reducedMotion}
+          onDone={() => markRevealSeen(roomId, mySlot)}
+        />
+      )}
 
       {actionError && (
         <p role="alert" className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md rounded-md border-2 border-outline-variant bg-error-container px-gutter-md py-gutter-sm font-body text-label-lg text-on-error-container shadow-comic">

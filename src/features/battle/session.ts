@@ -94,3 +94,16 @@ export function saveLastEntry(passcode: string, playerName: string) {
   writeItem(LAST_PASSCODE_KEY, passcode);
   writeItem(LAST_NAME_KEY, playerName);
 }
+
+const revealKey = (roomId: string, slot: PlayerSlot) => `shiplab:revealed:${roomId}:${slot}`;
+
+/** 自分のキャラの登場演出をこのタブで見たか。undefined は読み込み前 */
+export function useRevealSeen(roomId: string, slot: PlayerSlot | null): boolean | undefined {
+  const raw = useStoredValue(slot ? revealKey(roomId, slot) : "shiplab:revealed:none");
+  if (raw === undefined) return undefined;
+  return slot === null || raw === "1";
+}
+
+export function markRevealSeen(roomId: string, slot: PlayerSlot) {
+  writeItem(revealKey(roomId, slot), "1");
+}

@@ -98,6 +98,125 @@
   --animate-shake: shake 0.45s ease-in-out;
   --animate-flash: flash 0.6s ease-out both;
   --animate-bob: bob 1.2s ease-in-out infinite;
+  --animate-count-zoom: count-zoom 1s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  --animate-big-hit: big-hit 1.1s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+  --animate-big-number: big-number 1.1s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  --animate-screen-shake: screen-shake 0.6s ease-in-out;
+  --animate-spin-slow: turn 8s linear infinite;
+  --animate-spin-fast: turn 2.5s linear infinite;
+  --animate-rattle: rattle 0.18s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-rise: rise 1.6s ease-out infinite;
+
+  @keyframes count-zoom {
+    0% {
+      opacity: 0;
+      transform: scale(2.6);
+    }
+    25% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    75% {
+      opacity: 1;
+      transform: scale(0.95);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+  }
+  @keyframes big-hit {
+    0% {
+      opacity: 0;
+    }
+    8% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes big-number {
+    0% {
+      opacity: 0;
+      transform: scale(4) rotate(-14deg);
+    }
+    22% {
+      opacity: 1;
+      transform: scale(1) rotate(-6deg);
+    }
+    80% {
+      opacity: 1;
+      transform: scale(1.08) rotate(-6deg);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.4) rotate(-6deg);
+    }
+  }
+  @keyframes screen-shake {
+    0%,
+    100% {
+      transform: translate(0, 0);
+    }
+    10% {
+      transform: translate(-18px, 8px);
+    }
+    25% {
+      transform: translate(16px, -10px);
+    }
+    40% {
+      transform: translate(-12px, 6px);
+    }
+    55% {
+      transform: translate(10px, -4px);
+    }
+    70% {
+      transform: translate(-6px, 2px);
+    }
+    85% {
+      transform: translate(3px, 0);
+    }
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes rattle {
+    0%,
+    100% {
+      transform: rotate(-6deg);
+    }
+    50% {
+      transform: rotate(6deg);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: -200% 0;
+    }
+    to {
+      background-position: 200% 0;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(20px) scale(0.6);
+    }
+    30% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-120px) scale(1.1);
+    }
+  }
 
   @keyframes pop-in {
     from {
@@ -200,6 +319,36 @@ body {
     rgba(255, 229, 0, 0.16) 0deg 6deg,
     transparent 6deg 14deg
   );
+}
+
+/* 画面全体を覆う強い集中線（大ダメージ・レア演出用） */
+.bg-burst-strong {
+  background-image: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    #ffe500 0deg 5deg,
+    #111111 5deg 12deg
+  );
+}
+
+/* レジェンダリー用の虹色の光 */
+.bg-rainbow {
+  background-image: conic-gradient(
+    from 0deg,
+    #ff4d4d,
+    #ffb84d,
+    #ffe500,
+    #4dff88,
+    #4dc3ff,
+    #a64dff,
+    #ff4dd2,
+    #ff4d4d
+  );
+}
+
+/* キラッと光が走る帯 */
+.bg-shine {
+  background-image: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, transparent 65%);
+  background-size: 200% 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {

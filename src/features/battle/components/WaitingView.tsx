@@ -2,6 +2,7 @@
 
 import type { RoomState } from "@/types/game";
 import { CharacterCard } from "./CharacterCard";
+import { SoundToggle } from "./Effects";
 import { Icon } from "./Icon";
 
 interface WaitingViewProps {
@@ -19,9 +20,12 @@ export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewPr
       <header className="flex flex-col gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-sm shadow-comic">
         <div className="flex items-center justify-between gap-gutter-sm">
           <span className="font-label text-label-sm text-on-surface-variant uppercase">STANDBY</span>
-          <span className="inline-flex h-10 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm shadow-comic-sm">
-            <Icon name="key" />
-            <span className="truncate font-body text-label-lg">{room.passcode}</span>
+          <span className="flex min-w-0 items-center gap-gutter-xs">
+            <SoundToggle />
+            <span className="inline-flex h-10 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm shadow-comic-sm">
+              <Icon name="key" />
+              <span className="truncate font-body text-label-lg">{room.passcode}</span>
+            </span>
           </span>
         </div>
         <div className="flex items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-sm py-gutter-xs text-on-primary-container" role="status">
