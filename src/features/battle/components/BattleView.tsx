@@ -273,6 +273,8 @@ export function BattleView({
           usedMoves={me.usedMoves}
           error={moveError}
           waitingFor={finished ? null : turnName}
+          opponent={mySlot ? (players[otherSlot(mySlot)]?.character ?? null) : null}
+          turnNumber={room.turnNumber}
           onSubmit={onAttack}
         />
       ) : (

@@ -269,44 +269,89 @@ export const TIER_RANK: Record<CharacterTier, 0 | 1 | 2 | 3> = {
 
 /* ---------------- BGM ---------------- */
 
-// 16 ステップ × 4 小節のループ（Am - F - C - G）。null は休符
-const BASS = [45, 41, 48, 43];
-const LEAD: (number | null)[] = [
-  69, null, 72, 76, null, 74, 72, null, 69, null, 72, 74, 76, null, 79, null,
-  77, null, 76, 72, null, 69, 72, null, 77, null, 76, 74, 72, null, 69, null,
-  72, null, 76, 79, null, 76, 79, null, 84, null, 83, 81, 79, null, 76, null,
-  74, null, 79, 83, null, 81, 79, null, 77, 76, 74, null, 71, null, 74, null,
-];
+interface Song {
+  tempo: number;
+  /** 小節ごとのベースのルート音（16 ステップ = 1 小節） */
+  bass: number[];
+  /** 16 ステップ × 小節数のメロディ。null は休符 */
+  lead: (number | null)[];
+  /** battle: 4 つ打ち＋スネア＋16 分ハイハット / light: 軽めのリズム */
+  drums: "battle" | "light";
+}
+
+export type BgmSong = "battle" | "lobby";
+
+const SONGS: Record<BgmSong, Song> = {
+  // バトル: 4 小節ループ（Am - F - C - G）
+  battle: {
+    tempo: 150,
+    bass: [45, 41, 48, 43],
+    lead: [
+      69, null, 72, 76, null, 74, 72, null, 69, null, 72, 74, 76, null, 79, null,
+      77, null, 76, 72, null, 69, 72, null, 77, null, 76, 74, 72, null, 69, null,
+      72, null, 76, 79, null, 76, 79, null, 84, null, 83, 81, 79, null, 76, null,
+      74, null, 79, 83, null, 81, 79, null, 77, 76, 74, null, 71, null, 74, null,
+    ],
+    drums: "battle",
+  },
+  // ホーム: 明るめの 4 小節ループ（C - Am - F - G）。待ち時間に聞き流せるテンポ
+  lobby: {
+    tempo: 128,
+    bass: [48, 45, 41, 43],
+    lead: [
+      72, null, 76, null, 79, null, 76, null, 84, null, 79, null, 76, null, 74, null,
+      72, null, 76, null, 81, null, 79, null, 76, null, 72, null, 69, null, null, null,
+      69, null, 72, null, 77, null, 76, null, 74, null, 72, null, 77, null, 81, null,
+      79, null, 77, null, 76, null, 74, null, 71, null, 74, null, 79, null, null, null,
+    ],
+    drums: "light",
+  },
+};
 
 let bgmTimer: ReturnType<typeof setInterval> | null = null;
+let bgmSong: BgmSong | null = null;
 let bgmStep = 0;
 let bgmNextTime = 0;
-let bgmTempo = 150;
+let bgmTempo = SONGS.battle.tempo;
 
-function scheduleBgmStep(step: number, time: number) {
+function scheduleBgmStep(song: Song, step: number, time: number) {
   const c = ctx;
   if (!c || !bgmBus) return;
   const offset = time - c.currentTime;
-  const bar = Math.floor(step / 16) % 4;
+  const bar = Math.floor(step / 16) % song.bass.length;
   const s = step % 16;
   const sixteenth = 60 / bgmTempo / 4;
   // ベース（8 分でオクターブ跳躍）
   if (s % 2 === 0) {
-    const n = BASS[bar] + (s % 4 === 2 ? 12 : 0);
+    const n = song.bass[bar] + (s % 4 === 2 ? 12 : 0);
     tone({ type: "triangle", freq: midi(n), start: offset, dur: sixteenth * 1.8, vol: 0.9, bus: bgmBus });
   }
   // メロディ
-  const lead = LEAD[step % LEAD.length];
+  const lead = song.lead[step % song.lead.length];
   if (lead !== null) tone({ type: "square", freq: midi(lead), start: offset, dur: sixteenth * 1.6, vol: 0.35, bus: bgmBus });
   // ドラム
-  if (s % 4 === 0) tone({ type: "sine", freq: 150, to: 40, start: offset, dur: 0.15, vol: 1, bus: bgmBus });
-  if (s % 8 === 4) noise({ start: offset, dur: 0.12, vol: 0.6, from: 1800, q: 0.7, bus: bgmBus });
-  if (s % 2 === 1) noise({ start: offset, dur: 0.03, vol: 0.3, from: 8000, q: 1, bus: bgmBus });
+  if (song.drums === "battle") {
+    if (s % 4 === 0) tone({ type: "sine", freq: 150, to: 40, start: offset, dur: 0.15, vol: 1, bus: bgmBus });
+    if (s % 8 === 4) noise({ start: offset, dur: 0.12, vol: 0.6, from: 1800, q: 0.7, bus: bgmBus });
+    if (s % 2 === 1) noise({ start: offset, dur: 0.03, vol: 0.3, from: 8000, q: 1, bus: bgmBus });
+  } else {
+    if (s % 8 === 0) tone({ type: "sine", freq: 140, to: 45, start: offset, dur: 0.14, vol: 0.8, bus: bgmBus });
+    if (s % 8 === 4) noise({ start: offset, dur: 0.08, vol: 0.3, from: 2200, q: 0.8, bus: bgmBus });
+    if (s % 4 === 2) noise({ start: offset, dur: 0.03, vol: 0.2, from: 9000, q: 1, bus: bgmBus });
+  }
 }
 
-export function startBgm() {
+/**
+ * BGM を流す。別の曲が流れていれば切り替える。
+ * 操作前は AudioContext が止まっているので、最初のタップ／キー入力で鳴り始める。
+ */
+export function startBgm(song: BgmSong = "battle") {
   const c = ready();
-  if (!c || bgmTimer) return;
+  if (!c) return;
+  if (bgmTimer && bgmSong === song) return;
+  if (bgmTimer) clearInterval(bgmTimer);
+  bgmSong = song;
+  bgmTempo = SONGS[song].tempo;
   bgmStep = 0;
   bgmNextTime = c.currentTime + 0.1;
   bgmTimer = setInterval(() => {
@@ -315,19 +360,25 @@ export function startBgm() {
       return;
     }
     while (bgmNextTime < ctx.currentTime + 0.15) {
-      scheduleBgmStep(bgmStep, bgmNextTime);
+      scheduleBgmStep(SONGS[song], bgmStep, bgmNextTime);
       bgmNextTime += 60 / bgmTempo / 4;
       bgmStep += 1;
     }
   }, 30);
 }
 
-export function stopBgm() {
+/**
+ * BGM を止める。song を渡すと、その曲が流れているときだけ止める
+ * （画面の切り替えで次の画面の BGM が先に始まっていても止めないため）。
+ */
+export function stopBgm(song?: BgmSong) {
+  if (song && bgmSong !== song) return;
   if (bgmTimer) clearInterval(bgmTimer);
   bgmTimer = null;
+  bgmSong = null;
 }
 
-/** 残り時間が少ないときにテンポを上げる */
+/** 残り時間が少ないときにテンポを上げる（バトル曲用） */
 export function setBgmTempo(bpm: number) {
-  bgmTempo = bpm;
+  if (bgmSong === "battle" || bgmSong === null) bgmTempo = bpm;
 }

@@ -141,7 +141,7 @@ export function ResultView({ room, mySlot }: { room: RoomState; mySlot: PlayerSl
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pt-gutter-xs pr-gutter-xs font-body text-label-sm leading-5 md:text-label-lg">
           {room.turns.length === 0 ? (
-            <p>技は 1 つも出ませんでした。</p>
+            <p>レスは 1 つもありませんでした。</p>
           ) : (
             <>
               {best && best.damage > 0 && (

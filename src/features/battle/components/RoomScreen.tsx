@@ -18,7 +18,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function RoomScreen({ roomId }: { roomId: string }) {
   const router = useRouter();
   const session = usePlayerSession(roomId);
-  const { room, applyRoom, refresh, notFound, offline } = useRoomSync(roomId);
+  const mySlot = session?.playerSlot ?? null;
+  // キャラ決定の演出をまだ見ていない間は、ルーム状態を 1 回だけ取得して止める。
+  // 演出が終わってからポーリング（マッチング待ち・バトル開始の反映）を再開する
+  const revealSeen = useRevealSeen(roomId, mySlot);
+  const { room, applyRoom, refresh, notFound, offline } = useRoomSync(roomId, { paused: revealSeen === false });
   const reducedMotion = usePrefersReducedMotion();
 
   const [sending, setSending] = useState(false);
@@ -35,8 +39,6 @@ export function RoomScreen({ roomId }: { roomId: string }) {
   }
 
   const token = session?.playerToken ?? null;
-  const mySlot = session?.playerSlot ?? null;
-  const revealSeen = useRevealSeen(roomId, mySlot);
 
   const handleAttack = useCallback(
     async (moveName: string): Promise<boolean> => {
@@ -50,7 +52,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
         return true;
       } catch (err) {
         if (!isApiError(err)) {
-          setMoveError("技を送れませんでした。もう一度試してください。");
+          setMoveError("レスを送れませんでした。もう一度試してください。");
           return false;
         }
         switch (err.code) {
@@ -170,7 +172,8 @@ export function RoomScreen({ roomId }: { roomId: string }) {
 
   return (
     <>
-      {view}
+      {/* キャラ決定の演出中は後ろの画面（待機・バトル）を出さない */}
+      {!showReveal && view}
 
       {showReveal && (
         <CharacterReveal

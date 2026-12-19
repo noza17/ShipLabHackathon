@@ -14,6 +14,7 @@ interface TierStyle {
   /** 演出の煽り文句 */
   hype: string;
   capsule: string;
+  /** 背景。後ろの画面が透けないよう、どのレア度も不透明にする */
   backdrop: string;
 }
 
@@ -23,21 +24,21 @@ const TIER_STYLE: Record<CharacterTier, TierStyle> = {
     en: "COMMON",
     hype: "キャラ決定！",
     capsule: "bg-white text-on-surface",
-    backdrop: "bg-secondary/70",
+    backdrop: "bg-secondary",
   },
   レア: {
     charge: 1300,
     en: "RARE",
     hype: "おっ、レアだ！",
     capsule: "bg-secondary text-primary",
-    backdrop: "bg-secondary/85",
+    backdrop: "bg-secondary",
   },
   エピック: {
     charge: 1900,
     en: "EPIC",
     hype: "エピック降臨！！",
     capsule: "bg-primary-container text-on-primary-container",
-    backdrop: "bg-secondary/90",
+    backdrop: "bg-secondary",
   },
   レジェンダリー: {
     charge: 2700,

@@ -43,7 +43,7 @@ export function BattleLog({ room, mySlot, lastTurn, className = "" }: BattleLogP
         </div>
       ) : (
         <p className="truncate font-body text-label-sm text-neutral-500 md:text-label-lg">
-          まだ技は出ていません。{room.currentTurn ? `先攻 ${nameOf(room.currentTurn)} の技を待っています。` : ""}
+          まだレスはありません。{room.currentTurn ? `先攻 ${nameOf(room.currentTurn)} のイジりを待っています。` : ""}
         </p>
       )}
     </section>

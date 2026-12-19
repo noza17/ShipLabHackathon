@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import type { Character } from "@/types/game";
 import { MAX_MOVE_NAME_LENGTH, isDuplicateMove, normalizeMoveInput } from "../moveKey";
 import { useSpeechInput } from "../useSpeechInput";
 import { Icon } from "./Icon";
@@ -12,12 +13,37 @@ interface MoveInputProps {
   error: string | null;
   /** 相手のターン中に「○○の攻撃待ち…」と出す名前。試合終了時は null */
   waitingFor: string | null;
+  /** ヒントに使う相手キャラ */
+  opponent: Character | null;
+  /** ヒントをターンごとに切り替えるためのターン番号 */
+  turnNumber: number;
   /** 送信に成功したら true を返す（入力欄を空にする） */
   onSubmit: (moveName: string) => Promise<boolean>;
 }
 
 /** チャットボックス風の技名入力欄。マイクボタンで音声入力もできる */
-export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onSubmit }: MoveInputProps) {
+/**
+ * ターンごとに切り替えるヒント。相手キャラのモチーフ・名前をネタにするよう促す。
+ * 相手がいないとき（観戦など）は一般的なコツだけを出す。
+ */
+function hintFor(opponent: Character | null, turnNumber: number): string {
+  const general = [
+    "見た目をよく見て、ひと言で刺そう",
+    "煽りすぎるとコンプラ違反でノーダメージ",
+    "同じレスは使えない。切り口を変えよう",
+  ];
+  const tips = opponent
+    ? [
+        `相手は「${opponent.motif}」モチーフ。そこを突け！`,
+        `「${opponent.name}」って名前、ツッコミどころない？`,
+        `${opponent.motif}あるあるでイジると刺さる！`,
+        ...general,
+      ]
+    : general;
+  return tips[(Math.max(1, turnNumber) - 1) % tips.length];
+}
+
+export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, opponent, turnNumber, onSubmit }: MoveInputProps) {
   const inputId = useId();
   const [draft, setDraft] = useState("");
 
@@ -61,19 +87,19 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
   }
 
   const message = duplicate
-    ? "この技名はもう使いました。別の技名を考えよう！"
+    ? "このレスはもう使いました。別の切り口でイジろう！"
     : tooLong
-      ? `技名は ${MAX_MOVE_NAME_LENGTH} 文字以内にしてください。`
+      ? `レスは ${MAX_MOVE_NAME_LENGTH} 文字以内にしてください。`
       : (error ?? speech.error);
 
   const placeholder = sending
     ? "審査中…"
     : listening
-      ? "聞き取り中…技名を叫んでください！"
+      ? "聞き取り中…相手をイジってください！"
     : isMyTurn
-      ? "技名を叫べ！（あなたの番）"
+      ? "相手の特徴をイジれ！（あなたの番）"
       : waitingFor
-        ? `技名を叫べ！（${waitingFor}の攻撃待ち…）`
+        ? `言い返す準備を！（${waitingFor}のレス待ち…）`
         : "試合終了";
 
   return (
@@ -83,7 +109,7 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
     >
       <div className="flex items-stretch gap-gutter-sm">
         <label htmlFor={inputId} className="sr-only">
-          技名を入力
+          レスを入力
         </label>
         <div className="relative flex min-w-0 flex-1 items-center">
           <span className={`pointer-events-none absolute left-3 ${enabled ? "text-on-surface" : "text-outline"}`}>
@@ -137,14 +163,14 @@ export function MoveInput({ isMyTurn, sending, usedMoves, error, waitingFor, onS
             {message}
           </p>
         ) : (
-          <p className="min-w-0 truncate font-label text-label-sm text-on-surface-variant">
-            ヒント: モチーフをイジると爆笑加点！
-            {usedMoves.length > 0 && <span className="ml-gutter-sm">使用済み {usedMoves.length} 技</span>}
+          <p key={turnNumber} className="min-w-0 animate-fade-in truncate font-label text-label-sm text-on-surface-variant">
+            ヒント: {hintFor(opponent, turnNumber)}
           </p>
         )}
         <span
           className={`shrink-0 font-label text-label-sm tabular-nums ${tooLong ? "rounded-sm bg-secondary px-gutter-xs text-on-secondary" : "text-on-surface-variant"}`}
         >
+          {usedMoves.length > 0 && <span className="text-on-surface-variant">使用済み {usedMoves.length}・</span>}
           {length}/{MAX_MOVE_NAME_LENGTH}
         </span>
       </div>

@@ -28,8 +28,8 @@ export function useBattleSounds({
 }) {
   useEffect(() => {
     if (!battling) return;
-    startBgm();
-    return () => stopBgm();
+    startBgm("battle");
+    return () => stopBgm("battle");
   }, [battling]);
 
   const finalCount = countdown !== null && countdown > 0 && countdown <= FINAL_COUNTDOWN_SEC ? countdown : null;

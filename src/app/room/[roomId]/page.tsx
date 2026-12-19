@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { RoomScreen } from "@/features/battle/components/RoomScreen";
 
 export const metadata: Metadata = {
-  title: "対戦ルーム | 大喜利バトル",
+  title: "対戦ルーム | イジりレスバトル",
 };
 
 /** roomId はリクエスト時にしか分からないため、Suspense の内側で読む（静的シェルにはフォールバックが入る） */

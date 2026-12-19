@@ -25,8 +25,8 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "大喜利バトル",
-  description: "技名ひとつで相手の HP を削る、1 対 1 の大喜利対戦ゲーム。",
+  title: "イジりレスバトル",
+  description: "2,026 体からランダムに選ばれた相手キャラの特徴をイジって HP を削り合う、1 対 1 のレスバ対戦ゲーム。",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

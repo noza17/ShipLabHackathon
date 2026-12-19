@@ -13,8 +13,10 @@ const OFFLINE_THRESHOLD = 3;
  * - 前のリクエストが終わってから次を送る（setTimeout の連鎖）
  * - version が手元より大きいときだけ state を更新する
  * - FINISHED になったら止まる。画面が非表示（Activity）になるとクリーンアップで止まる
+ * - paused の間は最初の 1 回だけ取得して止まり、paused が外れたらすぐ再開する
+ *   （キャラ決定の演出が終わるまでマッチング状況を進めないため）
  */
-export function useRoomSync(roomId: string) {
+export function useRoomSync(roomId: string, { paused = false }: { paused?: boolean } = {}) {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -48,7 +50,7 @@ export function useRoomSync(roomId: string) {
         failures = 0;
         setOffline(false);
         applyRoom(next);
-        if (next.status === "FINISHED") return;
+        if (next.status === "FINISHED" || paused) return;
       } catch (err) {
         if (cancelled) return;
         if (isApiError(err) && err.code === "ROOM_NOT_FOUND") {
@@ -69,7 +71,7 @@ export function useRoomSync(roomId: string) {
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [roomId, applyRoom]);
+  }, [roomId, applyRoom, paused]);
 
   return { room, applyRoom, refresh, notFound, offline };
 }

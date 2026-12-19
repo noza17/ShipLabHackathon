@@ -65,7 +65,7 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
       aria-label="ジャッジ結果"
       aria-live="assertive"
       onClick={current ? onSkip : undefined}
-      className={`absolute inset-0 z-30 flex animate-fade-in items-center justify-center bg-secondary/55 p-gutter-md ${
+      className={`fixed inset-0 z-30 flex animate-fade-in items-center justify-center bg-secondary/55 p-gutter-md ${
         current ? "cursor-pointer" : ""
       }`}
     >
@@ -187,7 +187,7 @@ function TimeoutOverlay({
       aria-label="時間切れ"
       aria-live="assertive"
       onClick={onSkip}
-      className="absolute inset-0 z-30 flex animate-fade-in cursor-pointer items-center justify-center bg-secondary/55 p-gutter-md"
+      className="fixed inset-0 z-30 flex animate-fade-in cursor-pointer items-center justify-center bg-secondary/55 p-gutter-md"
     >
       {penalty && visible === 2 && (
         <span className="pointer-events-none absolute inset-0 animate-flash bg-white" aria-hidden />
@@ -204,7 +204,7 @@ function TimeoutOverlay({
         </p>
 
         <p className="font-headline text-title-md text-on-surface">
-          {nameOf(loser)} は技名が出てこなかった…
+          {nameOf(loser)} は言い返せなかった…
         </p>
 
         {visible >= 1 &&
