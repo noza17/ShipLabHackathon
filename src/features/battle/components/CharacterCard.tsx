@@ -2,7 +2,7 @@
 
 import { Fragment } from "react";
 import type { BattlePlayer, TurnLog } from "@/types/game";
-import { TIER_META } from "../display";
+import { MAX_TIER_STARS, TIER_META } from "../display";
 import { HpBar } from "./HpBar";
 
 interface CharacterCardProps {
@@ -85,10 +85,17 @@ export function CharacterCard({
 
       <div className="flex shrink-0 flex-col gap-0.5 md:gap-gutter-xs">
         <div className="flex items-center">
-          <span role="status" className={`inline-flex shrink-0 items-center rounded-sm border border-outline-variant px-gutter-xs ${tier.badge}`}>
-            <span className="font-body text-label-sm">
-              {tier.star && "★ "}
+          <span
+            role="status"
+            aria-label={`${character.tier}（星${tier.stars}）`}
+            className={`inline-flex shrink-0 items-center gap-gutter-xs rounded-sm border border-outline-variant px-gutter-xs ${tier.badge}`}
+          >
+            <span aria-hidden className="font-body text-label-sm">
               {character.tier}
+            </span>
+            <span aria-hidden className="font-body text-label-sm leading-none tracking-tighter">
+              {"★".repeat(tier.stars)}
+              <span className="opacity-30">{"★".repeat(MAX_TIER_STARS - tier.stars)}</span>
             </span>
           </span>
         </div>

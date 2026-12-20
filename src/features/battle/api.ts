@@ -3,6 +3,7 @@ import type {
   AttackResponse,
   JoinRoomResponse,
   LeaveResponse,
+  RandomQueueStatusResponse,
   RoomResponse,
   RoomState,
 } from "@/types/game";
@@ -84,12 +85,11 @@ function jsonInit(body: unknown, token?: string): RequestInit {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** マッチング。同じあいことばの処理が混んでいる場合（MATCHMAKING_BUSY）は自動で 2 回まで再試行する。 */
-export async function joinRoom(passcode: string, playerName: string): Promise<JoinRoomResponse> {
-  const body = { passcode, playerName: playerName || undefined };
+/** 混雑（MATCHMAKING_BUSY）なら少し待って 2 回まで再試行する */
+async function withBusyRetry<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await request<JoinRoomResponse>("/api/rooms/join", jsonInit(body));
+      return await run();
     } catch (err) {
       if (isApiError(err) && err.code === "MATCHMAKING_BUSY" && attempt < 2) {
         await sleep(400 * (attempt + 1));
@@ -98,6 +98,23 @@ export async function joinRoom(passcode: string, playerName: string): Promise<Jo
       throw err;
     }
   }
+}
+
+/** あいことばマッチング */
+export function joinRoom(passcode: string, playerName: string): Promise<JoinRoomResponse> {
+  const body = { passcode, playerName: playerName || undefined };
+  return withBusyRetry(() => request<JoinRoomResponse>("/api/rooms/join", jsonInit(body)));
+}
+
+/** ランダムマッチ。待っている人がいればその人と、いなければ自分が待機ルームを作る */
+export function joinRandom(playerName: string): Promise<JoinRoomResponse> {
+  const body = { playerName: playerName || undefined };
+  return withBusyRetry(() => request<JoinRoomResponse>("/api/rooms/random", jsonInit(body)));
+}
+
+/** ランダムマッチで相手を待っている人数 */
+export function getRandomQueueStatus(signal?: AbortSignal): Promise<RandomQueueStatusResponse> {
+  return request<RandomQueueStatusResponse>("/api/rooms/random", { signal });
 }
 
 export async function getRoom(roomId: string, signal?: AbortSignal): Promise<RoomState> {

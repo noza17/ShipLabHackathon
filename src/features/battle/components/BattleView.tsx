@@ -160,12 +160,13 @@ export function BattleView({
 
         <div className="order-2 flex min-w-0 items-center gap-gutter-xs md:order-3">
           <SoundToggle />
+          {/* あいことば対戦はあいことば、ランダムマッチは「ランダム」と出す */}
           <span
-            title="あいことば"
+            title={room.passcode === null ? "ランダムマッチ" : "あいことば"}
             className="inline-flex h-9 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm text-on-surface shadow-comic-sm"
           >
-            <Icon name="key" />
-            <span className="max-w-24 truncate font-body text-label-lg md:max-w-40">{room.passcode}</span>
+            <Icon name={room.passcode === null ? "bolt" : "key"} />
+            <span className="max-w-24 truncate font-body text-label-lg md:max-w-40">{room.passcode ?? "ランダム"}</span>
           </span>
           {mySlot && !finished && (
             <button

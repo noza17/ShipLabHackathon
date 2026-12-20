@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import type { PlayerSlot } from "@/types/game";
+import type { MatchMode, PlayerSlot } from "@/types/game";
 
 /**
  * プレイヤートークンなどを sessionStorage に保存する。
@@ -15,6 +15,8 @@ export interface PlayerSession {
 
 export const LAST_PASSCODE_KEY = "shiplab:lastPasscode";
 export const LAST_NAME_KEY = "shiplab:lastPlayerName";
+/** 前回選んだマッチング方式（"random" | "passcode"） */
+export const LAST_MODE_KEY = "shiplab:lastMatchMode";
 
 const tokenKey = (roomId: string) => `shiplab:token:${roomId}`;
 
@@ -90,9 +92,11 @@ export function clearPlayerSession(roomId: string) {
   writeItem(tokenKey(roomId), null);
 }
 
-export function saveLastEntry(passcode: string, playerName: string) {
-  writeItem(LAST_PASSCODE_KEY, passcode);
-  writeItem(LAST_NAME_KEY, playerName);
+/** 次回のロビーに前回の入力を出すため保存する。ランダムマッチではあいことばは残したままにする */
+export function saveLastEntry(entry: { mode: MatchMode; passcode?: string; playerName: string }) {
+  writeItem(LAST_MODE_KEY, entry.mode);
+  if (entry.passcode !== undefined) writeItem(LAST_PASSCODE_KEY, entry.passcode);
+  writeItem(LAST_NAME_KEY, entry.playerName);
 }
 
 const revealKey = (roomId: string, slot: PlayerSlot) => `shiplab:revealed:${roomId}:${slot}`;

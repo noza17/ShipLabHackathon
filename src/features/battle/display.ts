@@ -30,12 +30,15 @@ export const ETHICS_META: Record<EthicsStatus, { label: string; badge: string }>
   },
 };
 
-export const TIER_META: Record<CharacterTier, { badge: string; star: boolean }> = {
-  コモン: { badge: "bg-surface-container-low text-on-surface-variant", star: false },
-  レア: { badge: "bg-secondary-container text-on-secondary-container", star: false },
-  エピック: { badge: "bg-primary-container text-on-primary-container", star: false },
-  レジェンダリー: { badge: "bg-secondary-container text-on-secondary-container", star: true },
+/** stars: レア度の星の数（最大 MAX_TIER_STARS） */
+export const TIER_META: Record<CharacterTier, { badge: string; stars: number }> = {
+  コモン: { badge: "bg-surface-container-low text-on-surface-variant", stars: 1 },
+  レア: { badge: "bg-secondary-container text-on-secondary-container", stars: 2 },
+  エピック: { badge: "bg-primary-container text-on-primary-container", stars: 3 },
+  レジェンダリー: { badge: "bg-secondary-container text-on-secondary-container", stars: 4 },
 };
+
+export const MAX_TIER_STARS = 4;
 
 export const otherSlot = (slot: PlayerSlot): PlayerSlot => (slot === "p1" ? "p2" : "p1");
 

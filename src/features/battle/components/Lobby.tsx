@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useLayoutEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { joinRoom } from "../api";
+import type { MatchMode } from "@/types/game";
+import { getRandomQueueStatus, joinRandom, joinRoom } from "../api";
 import {
+  LAST_MODE_KEY,
   LAST_NAME_KEY,
   LAST_PASSCODE_KEY,
   saveLastEntry,
@@ -13,9 +15,17 @@ import {
 import { startBgm, stopBgm } from "../sound";
 import { SoundToggle } from "./Effects";
 import { Icon } from "./Icon";
+import { LobbyBackdrop } from "./LobbyBackdrop";
 
 const MAX_PASSCODE = 32;
 const MAX_NAME = 20;
+/** ランダムマッチの待機人数を取り直す間隔 */
+const QUEUE_POLL_MS = 5000;
+
+const MODES: { value: MatchMode; label: string }[] = [
+  { value: "random", label: "ランダム" },
+  { value: "passcode", label: "あいことば" },
+];
 
 /** 最後の 1 つ（注意点）はタイトルの右、それ以外（遊び方）はタイトルの左に置く */
 const RULES = [
@@ -34,6 +44,8 @@ export function Lobby() {
 
   const lastPasscode = useStoredValue(LAST_PASSCODE_KEY);
   const lastName = useStoredValue(LAST_NAME_KEY);
+  const lastMode = useStoredValue(LAST_MODE_KEY);
+  const [modeChoice, setModeChoice] = useState<MatchMode | null>(null);
   const [passcode, setPasscode] = useState<string | null>(null);
   const [playerName, setPlayerName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -50,12 +62,40 @@ export function Lobby() {
     return () => stopBgm("lobby");
   }, []);
 
+  // 前回の方式を引き継ぐ。初めてならランダムマッチ
+  const mode: MatchMode = modeChoice ?? (lastMode === "passcode" ? "passcode" : "random");
+  const random = mode === "random";
+
+  // ランダムマッチを選んでいる間だけ、待っている人数を定期的に取得する
+  const [waitingCount, setWaitingCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!random) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const status = await getRandomQueueStatus(controller.signal);
+        setWaitingCount(status.waitingCount);
+      } catch {
+        if (controller.signal.aborted) return;
+        setWaitingCount(null);
+      }
+      timer = setTimeout(tick, QUEUE_POLL_MS);
+    };
+    void tick();
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [random]);
+
   const passcodeValue = passcode ?? lastPasscode ?? "";
   const nameValue = playerName ?? lastName ?? "";
   const trimmedPasscode = passcodeValue.normalize("NFKC").trim();
   const passcodeTooLong = trimmedPasscode.length > MAX_PASSCODE;
   const nameTooLong = nameValue.trim().length > MAX_NAME;
-  const canSubmit = trimmedPasscode.length > 0 && !passcodeTooLong && !nameTooLong && !submitting;
+  const canSubmit =
+    !submitting && !nameTooLong && (random || (trimmedPasscode.length > 0 && !passcodeTooLong));
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -64,9 +104,9 @@ export function Lobby() {
     setError(null);
     try {
       const name = nameValue.trim();
-      const res = await joinRoom(passcodeValue.trim(), name);
+      const res = random ? await joinRandom(name) : await joinRoom(passcodeValue.trim(), name);
       savePlayerSession(res.roomId, { playerToken: res.playerToken, playerSlot: res.playerSlot });
-      saveLastEntry(passcodeValue.trim(), name);
+      saveLastEntry(random ? { mode, playerName: name } : { mode, passcode: passcodeValue.trim(), playerName: name });
       router.push(`/room/${res.roomId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "マッチングに失敗しました。");
@@ -75,9 +115,12 @@ export function Lobby() {
   }
 
   return (
-    // スマホ: タイトル → エントリー → ルール（縦 1 列）。375×667 でもスクロールなしの 1 画面に収める
-    // PC（lg 以上）: 3 列グリッド。中央にタイトルとエントリー、タイトルの左右にルールを置く
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-1 flex-col justify-center gap-gutter-sm px-gutter-md py-gutter-sm lg:grid lg:min-h-0 lg:gap-y-gutter-md lg:py-gutter-lg lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)_minmax(0,1fr)] lg:content-center lg:items-stretch lg:gap-x-gutter-lg">
+    <>
+      {/* 背景にランダムなキャラを並べる */}
+      <LobbyBackdrop />
+      {/* スマホ: タイトル → エントリー → ルール（縦 1 列）。375×667 でもスクロールなしの 1 画面に収める
+          PC（lg 以上）: 3 列グリッド。中央にタイトルとエントリー、タイトルの左右にルールを置く */}
+      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-1 flex-col justify-center gap-gutter-sm px-gutter-md py-gutter-sm lg:grid lg:min-h-0 lg:gap-y-gutter-md lg:py-gutter-lg lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)_minmax(0,1fr)] lg:content-center lg:items-stretch lg:gap-x-gutter-lg">
       {/* タイトル */}
       <header className="relative flex flex-col items-center justify-center gap-gutter-xs rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic lg:col-start-2 lg:row-start-1 lg:gap-gutter-sm lg:p-gutter-lg">
         <SoundToggle className="absolute top-gutter-sm right-gutter-sm" />
@@ -113,30 +156,78 @@ export function Lobby() {
           <h2 className="font-headline text-title-md">エントリー</h2>
         </div>
 
+        {/* マッチング方式。選んだ方式に応じて、あいことば入力欄か待機状況を出す */}
         <div className="flex flex-col gap-gutter-xs">
-          <label htmlFor={passcodeId} className="flex items-center justify-between font-body text-label-lg">
-            <span>
-              あいことば <span className="rounded-sm bg-secondary px-1 font-label text-label-sm text-on-secondary">必須</span>
-              <span className="font-label text-label-sm text-on-surface-variant lg:hidden">（相手と同じ言葉）</span>
-            </span>
-            <span className={`font-label text-label-sm tabular-nums ${passcodeTooLong ? "rounded-sm bg-secondary px-1 text-on-secondary" : "text-on-surface-variant"}`}>
-              {trimmedPasscode.length} / {MAX_PASSCODE}
-            </span>
-          </label>
-          <div className="relative flex items-center">
-            <span className="absolute left-3 text-on-surface">
-              <Icon name="key" />
-            </span>
-            <input
-              id={passcodeId}
-              value={passcodeValue}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="例: しっぷらぼ"
-              autoComplete="off"
-              className={inputClass}
-            />
+          <div role="radiogroup" aria-label="マッチング方式" className="grid grid-cols-2 gap-gutter-xs">
+            {MODES.map((m) => {
+              const selected = mode === m.value;
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => {
+                    setModeChoice(m.value);
+                    setError(null);
+                  }}
+                  className={`inline-flex h-9 items-center justify-center gap-gutter-xs rounded-sm border-2 border-outline-variant font-headline text-label-lg transition-transform duration-100 ease-press active:translate-x-0.5 active:translate-y-0.5 ${
+                    selected ? "bg-secondary text-on-secondary shadow-none" : "bg-white text-on-surface shadow-comic-sm"
+                  }`}
+                >
+                  <Icon name={m.value === "random" ? "bolt" : "key"} className="size-4" />
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
-          <p className="hidden font-label text-label-sm text-on-surface-variant lg:block">相手と同じあいことばを入れてください</p>
+
+          {random ? (
+            <p
+              role="status"
+              className="flex min-h-[42px] items-center gap-gutter-sm rounded-sm border-2 border-dashed border-outline-variant bg-surface-container-low px-gutter-sm py-gutter-xs font-body text-label-sm text-on-surface"
+            >
+              <span
+                className={`inline-block size-2.5 shrink-0 rounded-full border-2 border-outline-variant ${
+                  waitingCount ? "animate-pulse bg-primary-container" : "bg-white"
+                }`}
+                aria-hidden
+              />
+              <span>
+                {waitingCount === null
+                  ? "誰かとランダムで対戦します。待機中の人がいればすぐマッチ！"
+                  : waitingCount > 0
+                    ? <><span className="font-headline">いま {waitingCount} 人</span>が相手を待っています。すぐ対戦できます！</>
+                    : "いま待っている人はいません。あなたが待機して相手を待ちます。"}
+              </span>
+            </p>
+          ) : (
+            <>
+              <label htmlFor={passcodeId} className="sr-only">
+                あいことば（相手と同じ言葉）
+              </label>
+              <div className="relative flex items-center">
+                <span className="absolute left-3 text-on-surface">
+                  <Icon name="key" />
+                </span>
+                <input
+                  id={passcodeId}
+                  value={passcodeValue}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="あいことば（例: しっぷらぼ）"
+                  autoComplete="off"
+                  className={inputClass.replace("pr-gutter-md", "pr-16")}
+                />
+                <span
+                  className={`absolute right-3 font-label text-label-sm tabular-nums ${
+                    passcodeTooLong ? "rounded-sm bg-secondary px-1 text-on-secondary" : "text-on-surface-variant"
+                  }`}
+                >
+                  {trimmedPasscode.length}/{MAX_PASSCODE}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex flex-col gap-gutter-xs">
@@ -173,7 +264,7 @@ export function Lobby() {
           className="inline-flex items-center justify-center gap-gutter-sm rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-lg py-gutter-md text-on-primary-container shadow-comic transition-transform duration-[100ms] ease-press active:translate-x-1 active:translate-y-1 active:shadow-none disabled:cursor-not-allowed disabled:opacity-60 max-lg:py-gutter-sm"
         >
           <Icon name="bolt" className="size-6" />
-          <span className="font-headline text-headline-md">{submitting ? "マッチング中…" : "対戦する"}</span>
+          <span className="font-headline text-headline-md">{submitting ? "マッチング中…" : random ? "ランダムで対戦" : "あいことばで対戦"}</span>
         </button>
       </form>
 
@@ -190,7 +281,8 @@ export function Lobby() {
         start={RULES.length}
         className="lg:col-start-3 lg:row-start-1 lg:rotate-1"
       />
-    </main>
+      </main>
+    </>
   );
 }
 

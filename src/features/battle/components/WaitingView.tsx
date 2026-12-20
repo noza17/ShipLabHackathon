@@ -14,6 +14,7 @@ interface WaitingViewProps {
 
 export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewProps) {
   const me = room.players.p1;
+  const random = room.passcode === null;
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-gutter-md px-gutter-md py-gutter-md md:max-w-2xl lg:py-gutter-lg">
@@ -23,14 +24,14 @@ export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewPr
           <span className="flex min-w-0 items-center gap-gutter-xs">
             <SoundToggle />
             <span className="inline-flex h-10 min-w-0 items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-white px-gutter-sm shadow-comic-sm">
-              <Icon name="key" />
-              <span className="truncate font-body text-label-lg">{room.passcode}</span>
+              <Icon name={random ? "bolt" : "key"} />
+              <span className="truncate font-body text-label-lg">{room.passcode ?? "ランダムマッチ"}</span>
             </span>
           </span>
         </div>
         <div className="flex items-center gap-gutter-xs rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-sm py-gutter-xs text-on-primary-container" role="status">
           <span className="inline-block size-2 animate-pulse rounded-full bg-secondary" aria-hidden />
-          <span className="font-headline text-label-lg">対戦相手を待っています…</span>
+          <span className="font-headline text-label-lg">{random ? "対戦相手をさがしています…" : "対戦相手を待っています…"}</span>
         </div>
       </header>
 
@@ -54,10 +55,21 @@ export function WaitingView({ room, isPlayer, leaving, onCancel }: WaitingViewPr
       </section>
 
       <section className="flex flex-col gap-gutter-xs rounded-md border-2 border-outline-variant bg-white p-gutter-md shadow-comic">
-        <p className="font-body text-body-md">
-          相手に同じあいことば「<span className="font-headline">{room.passcode}</span>」を入力してもらってください。
-        </p>
-        <p className="font-label text-label-sm text-on-surface-variant">待機ルームは 15 分で消えます。</p>
+        {random ? (
+          <>
+            <p className="font-body text-body-md">ランダムマッチで相手をさがしています。見つかると自動でバトルが始まります。</p>
+            <p className="font-label text-label-sm text-on-surface-variant">
+              この画面を開いたままお待ちください（閉じると待機から外れます）。待機ルームは 15 分で消えます。
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="font-body text-body-md">
+              相手に同じあいことば「<span className="font-headline">{room.passcode}</span>」を入力してもらってください。
+            </p>
+            <p className="font-label text-label-sm text-on-surface-variant">待機ルームは 15 分で消えます。</p>
+          </>
+        )}
       </section>
 
       {isPlayer && (
