@@ -120,6 +120,7 @@ async function run() {
     assert.equal(p1Join.status, 201);
     assert.equal(p1Join.json.matched, false);
     assert.equal(p1Join.json.playerSlot, "p1");
+    assert.equal(p1Join.json.room.matchMode, "passcode");
     assert.equal(p1Join.json.room.status, "WAITING");
     const roomId = p1Join.json.roomId;
     const p1Token = p1Join.json.playerToken;
@@ -349,6 +350,181 @@ async function run() {
       console.log("  [PASS] Turn timeout flow (1st skip + 2.5x bonus -> 2nd timeout 99,999 KO/TIMEOUT)");
     } else {
       console.log(`  [SKIP] Turn timeout E2E (TURN_TIME_LIMIT_SEC=${limitSec}s > 5s; run with TURN_TIME_LIMIT_SEC=2 to test)`);
+    }
+  }
+
+  // 7. Random matchmaking: basic flow, mode isolation, shortcut endpoint, cancel, and concurrent bursts
+  {
+    const initialStatus = await req("GET", "/api/rooms/random");
+    assert.equal(initialStatus.status, 200);
+    assert.equal(initialStatus.json.waitingCount, 0);
+    assert.ok(initialStatus.json.staleAfterSec >= 1);
+
+    // Invalid mode validation
+    const invalidMode = await req("POST", "/api/rooms/join", {
+      body: { mode: "ranked", playerName: "不正モード" },
+    });
+    assert.equal(invalidMode.status, 400);
+    assert.equal(invalidMode.json.error.code, "INVALID_MATCH_MODE");
+
+    // P1 enters random queue via /api/rooms/join { mode: "random" }
+    const randP1 = await req("POST", "/api/rooms/join", {
+      body: { mode: "random", playerName: "ランダムA" },
+    });
+    assert.equal(randP1.status, 201);
+    assert.equal(randP1.json.matched, false);
+    assert.equal(randP1.json.playerSlot, "p1");
+    assert.equal(randP1.json.room.matchMode, "random");
+    assert.equal(randP1.json.room.passcode, null);
+    assert.equal(randP1.json.room.status, "WAITING");
+
+    const statusOne = await req("GET", "/api/rooms/random");
+    assert.equal(statusOne.status, 200);
+    assert.equal(statusOne.json.waitingCount, 1);
+
+    // Passcode room must stay completely isolated from random queue
+    const isolatedPasscode = await req("POST", "/api/rooms/join", {
+      body: { mode: "passcode", passcode: "ランダムマッチ", playerName: "合言葉マン" },
+    });
+    assert.equal(isolatedPasscode.status, 201);
+    assert.equal(isolatedPasscode.json.matched, false);
+    assert.equal(isolatedPasscode.json.room.matchMode, "passcode");
+    assert.notEqual(isolatedPasscode.json.roomId, randP1.json.roomId);
+    await req("POST", `/api/rooms/${isolatedPasscode.json.roomId}/leave`, {
+      headers: { "X-Player-Token": isolatedPasscode.json.playerToken },
+    });
+
+    // P2 enters random queue and matches with P1
+    const randP2 = await req("POST", "/api/rooms/join", {
+      body: { mode: "random", playerName: "ランダムB" },
+    });
+    assert.equal(randP2.status, 200);
+    assert.equal(randP2.json.matched, true);
+    assert.equal(randP2.json.roomId, randP1.json.roomId);
+    assert.equal(randP2.json.playerSlot, "p2");
+    assert.equal(randP2.json.room.matchMode, "random");
+    assert.equal(randP2.json.room.passcode, null);
+    assert.equal(randP2.json.room.status, "BATTLE");
+    assert.notEqual(
+      randP2.json.room.players.p1.character.id,
+      randP2.json.room.players.p2.character.id,
+    );
+
+    const statusZero = await req("GET", "/api/rooms/random");
+    assert.equal(statusZero.status, 200);
+    assert.equal(statusZero.json.waitingCount, 0);
+
+    // Attack works in random-matched room
+    const activeSlot = randP2.json.room.currentTurn;
+    const activeToken = activeSlot === "p1" ? randP1.json.playerToken : randP2.json.playerToken;
+    const firstAttack = await req("POST", `/api/rooms/${randP2.json.roomId}/attack`, {
+      headers: { "X-Player-Token": activeToken },
+      body: { moveName: "初対面ランダム挨拶ビーム" },
+    });
+    assert.equal(firstAttack.status, 200);
+    assert.equal(firstAttack.json.room.matchMode, "random");
+    assert.ok(firstAttack.json.turn.damage > 0);
+
+    // POST /api/rooms/random shortcut (empty body) + cancel removes from queue
+    const shortcutRes = await fetch(`${BASE}/api/rooms/random`, { method: "POST" });
+    assert.equal(shortcutRes.status, 201);
+    const shortcutJson = await shortcutRes.json();
+    assert.equal(shortcutJson.matched, false);
+    assert.equal(shortcutJson.room.matchMode, "random");
+    assert.equal(shortcutJson.room.players.p1.name, "プレイヤー1");
+
+    const cancelRand = await req("POST", `/api/rooms/${shortcutJson.roomId}/leave`, {
+      headers: { "X-Player-Token": shortcutJson.playerToken },
+    });
+    assert.equal(cancelRand.status, 200);
+    assert.equal(cancelRand.json.room.finishReason, "CANCELLED");
+
+    const statusAfterCancel = await req("GET", "/api/rooms/random");
+    assert.equal(statusAfterCancel.json.waitingCount, 0);
+
+    // Concurrent burst: 4 players join random simultaneously -> exactly 2 clean BATTLE pairs
+    const burst = await Promise.all([
+      req("POST", "/api/rooms/random", { body: { playerName: "同時1" } }),
+      req("POST", "/api/rooms/random", { body: { playerName: "同時2" } }),
+      req("POST", "/api/rooms/random", { body: { playerName: "同時3" } }),
+      req("POST", "/api/rooms/random", { body: { playerName: "同時4" } }),
+    ]);
+    const createdCount = burst.filter((r) => r.status === 201 && !r.json.matched).length;
+    const matchedCount = burst.filter((r) => r.status === 200 && r.json.matched).length;
+    assert.equal(createdCount, 2, `Expected 2 waiting creations, got ${JSON.stringify(burst.map((b) => b.status))}`);
+    assert.equal(matchedCount, 2, `Expected 2 matches, got ${JSON.stringify(burst.map((b) => b.status))}`);
+
+    const roomCounts = new Map();
+    for (const r of burst) {
+      roomCounts.set(r.json.roomId, (roomCounts.get(r.json.roomId) || 0) + 1);
+    }
+    assert.equal(roomCounts.size, 2);
+    for (const [rid, count] of roomCounts.entries()) {
+      assert.equal(count, 2);
+      const polled = await req("GET", `/api/rooms/${rid}`);
+      assert.equal(polled.status, 200);
+      assert.equal(polled.json.room.status, "BATTLE");
+      assert.equal(polled.json.room.matchMode, "random");
+    }
+
+    const statusAfterBurst = await req("GET", "/api/rooms/random");
+    assert.equal(statusAfterBurst.json.waitingCount, 0);
+
+    console.log("  [PASS] Random matchmaking (join/shortcut/isolation/cancel/concurrent burst)");
+  }
+
+  // 8. Random queue ghost eviction & heartbeat recovery (runs when RANDOM_QUEUE_STALE_SEC <= 5)
+  {
+    const statusRes = await req("GET", "/api/rooms/random");
+    const staleSec = statusRes.json.staleAfterSec;
+
+    if (staleSec <= 5) {
+      const ghostP1 = await req("POST", "/api/rooms/random", { body: { playerName: "待機マン" } });
+      assert.equal(ghostP1.status, 201);
+      const ghostRoomId = ghostP1.json.roomId;
+
+      // Keep alive by polling before stale window expires
+      await new Promise((r) => setTimeout(r, Math.floor((staleSec * 1000) * 0.6)));
+      const keepAlive = await req("GET", `/api/rooms/${ghostRoomId}`);
+      assert.equal(keepAlive.status, 200);
+      assert.equal(keepAlive.json.room.status, "WAITING");
+
+      // Wait another 0.6 * staleSec (total 1.2 * staleSec since creation, but only 0.6 since poll) -> still active!
+      await new Promise((r) => setTimeout(r, Math.floor((staleSec * 1000) * 0.6)));
+      const stillAlive = await req("GET", "/api/rooms/random");
+      assert.equal(stillAlive.json.waitingCount, 1);
+
+      // Now stop polling and exceed stale window -> ghost should be evicted
+      await new Promise((r) => setTimeout(r, staleSec * 1000 + 300));
+      const evictedStatus = await req("GET", "/api/rooms/random");
+      assert.equal(evictedStatus.json.waitingCount, 0);
+
+      // New player B should NOT match with ghost A
+      const freshB = await req("POST", "/api/rooms/random", { body: { playerName: "新規B" } });
+      assert.equal(freshB.status, 201);
+      assert.equal(freshB.json.matched, false);
+      assert.notEqual(freshB.json.roomId, ghostRoomId);
+      await req("POST", `/api/rooms/${freshB.json.roomId}/leave`, {
+        headers: { "X-Player-Token": freshB.json.playerToken },
+      });
+
+      // When A resumes polling (e.g., returning from background tab), A automatically re-enters the queue
+      const resumed = await req("GET", `/api/rooms/${ghostRoomId}`);
+      assert.equal(resumed.status, 200);
+      assert.equal(resumed.json.room.status, "WAITING");
+
+      const recoveredStatus = await req("GET", "/api/rooms/random");
+      assert.equal(recoveredStatus.json.waitingCount, 1);
+
+      // Player C now matches with recovered A
+      const freshC = await req("POST", "/api/rooms/random", { body: { playerName: "新規C" } });
+      assert.equal(freshC.status, 200);
+      assert.equal(freshC.json.matched, true);
+      assert.equal(freshC.json.roomId, ghostRoomId);
+
+      console.log("  [PASS] Random queue ghost eviction & heartbeat recovery");
+    } else {
+      console.log(`  [SKIP] Random ghost eviction E2E (RANDOM_QUEUE_STALE_SEC=${staleSec}s > 5s; run with RANDOM_QUEUE_STALE_SEC=2 to test)`);
     }
   }
 

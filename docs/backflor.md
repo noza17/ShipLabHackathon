@@ -99,30 +99,52 @@ sequenceDiagram
 
 ---
 
-## 4. マッチング：`POST /api/rooms/join`
+## 4. マッチング：`POST /api/rooms/join` / `POST /api/rooms/random`
 
-実装: `joinOrCreateRoom()`（`src/lib/battle.ts`）
+実装: `joinOrCreateRoom()` / `joinPasscodeRoom()` / `joinRandomRoom()`（`src/lib/battle.ts`）。`mode`（省略時は `"passcode"`）によってあいことばマッチングとランダムマッチングに分岐します。
+
+### 4-1. あいことばマッチング（`mode: "passcode"`）
 
 ```mermaid
 flowchart TD
-  A[passcode を正規化<br/>NFKC + trim、1〜32 文字<br/>比較用キーは小文字化] --> B{ロック取得<br/>join:passcode<br/>TTL 5 秒}
-  B -->|最大 8 回、60ms 間隔で再試行しても失敗| X[409 MATCHMAKING_BUSY]
+  A[passcode を正規化<br/>NFKC + trim、1〜32 文字<br/>比較用キーは小文字化] --> B{ロック取得<br/>join:passcode:key<br/>TTL 5 秒}
+  B -->|最大 12 回再試行しても失敗| X[409 MATCHMAKING_BUSY]
   B -->|取得| C{待機ルーム ID が<br/>インデックスにある?}
-  C -->|ある| D{そのルームが WAITING で<br/>p2 が空?}
+  C -->|ある| D{room:roomId ロック取得後<br/>WAITING かつ p2 が空?}
   D -->|はい| E[P2 として参加<br/>・P1 と別のキャラを抽選<br/>・p2 トークン発行<br/>・先攻をランダム決定<br/>・status=BATTLE, turnNumber=1]
   E --> F[saveRoom → 待機インデックスを削除]
   F --> G[200 matched=true, playerSlot=p2]
-  D -->|いいえ: 古いインデックス| H[インデックスを削除]
+  D -->|いいえ: 古い/キャンセル中| H[古いインデックスを削除]
   H --> I
-  C -->|ない| I[新規ルーム作成<br/>・roomId=rm_xxx<br/>・p1 トークン発行<br/>・キャラをランダム抽選<br/>・status=WAITING]
+  C -->|ない| I[新規ルーム作成<br/>・roomId=rm_xxx, matchMode=passcode<br/>・p1 トークン発行<br/>・キャラをランダム抽選<br/>・status=WAITING]
   I --> J[saveRoom → 待機インデックスに登録]
   J --> K[201 matched=false, playerSlot=p1]
   G & K --> L[finally: ロック解放]
 ```
 
+### 4-2. ランダムマッチング（`mode: "random"` または `POST /api/rooms/random`）
+
+```mermaid
+flowchart TD
+  A[playerName を検証] --> B{ロック取得<br/>join:random<br/>TTL 5 秒}
+  B -->|最大 20 回再試行しても失敗| X[409 MATCHMAKING_BUSY]
+  B -->|取得| C[ランダム待機キューから<br/>期限切れを掃除して<br/>アクティブ候補一覧を取得]
+  C --> D{有効な待機ルームが<br/>見つかる?}
+  D -->|はい: room ロック内で確認| E[P2 として参加<br/>・P1 と別のキャラを抽選<br/>・先攻をランダム決定<br/>・status=BATTLE, turnNumber=1]
+  E --> F[saveRoom → ランダムキューから削除]
+  F --> G[200 matched=true, playerSlot=p2]
+  D -->|いいえ| H[新規ルーム作成<br/>・matchMode=random, passcode=null<br/>・status=WAITING]
+  H --> I[saveRoom → ランダムキューへ登録<br/>score=現在時刻ms]
+  I --> J[201 matched=false, playerSlot=p1]
+  G & J --> K[finally: ロック解放]
+```
+
 ポイント:
 
-- **あいことば** が合言葉マッチングのキーです。全角/半角や大文字/小文字の違いは同じものとして扱います（表示用には入力された表記を保持します）。
+- **モードの完全分離**: あいことば待機インデックス（`shiplab:wait:{passcode}`）とランダム待機キュー（`shiplab:random:queue`）、およびロックキー（`join:passcode:{passcode}` と `join:random`）は完全に分離されているため、あいことば対戦とランダムマッチのプレイヤーが誤ってマッチングすることはありません。
+- **ゴースト待機対策（ハートビート鮮度管理）**: ランダムマッチで待機中にブラウザのタブを閉じた（`leave` が呼ばれなかった）プレイヤーと当たらないよう、待機キューの各エントリに最終生存時刻（Unix ms）を持たせています。待機中（`WAITING`）のクライアントが送る `GET /api/rooms/{roomId}` ポーリングのたびに最終生存時刻を自動更新し、直近 `RANDOM_QUEUE_STALE_SEC`（既定 25 秒）以内にポーリングがないルームは自動的にキューから除外します。タブがバックグラウンドから復帰してポーリングが再開されれば、ルームが `WAITING` のまま残っている限り自動でキューに再登録されます。
+- **キャンセルとの競合防止**: 既存の `WAITING` ルームへ P2 が参加する際は `room:{roomId}` ロックを取得した上で最新状態を再確認してから `BATTLE` へ遷移させます。これにより P1 の `leave`（キャンセル）と P2 の `join`（マッチ成立）が同時発生しても状態が壊れません。
+- **あいことば** の正規化: 全角/半角や大文字/小文字の違いは同じものとして扱います（表示用には入力された表記を保持します）。ランダムマッチでは `passcode: null` になります。
 - **プレイヤートークン**（`tok_` + 32 桁の 16 進数）は、この join のレスポンスでしか返しません。以降の attack / leave の本人確認に使うので、フロントで保存しておく必要があります。`RoomState` にはトークンを含めません。
 - キャラは `pickRandomCharacter()` で 2,026 体から抽選します。P2 は P1 と同じキャラにならないよう除外されます。HP はキャラごとの `hp` がそのまま `maxHp` / `currentHp` になります。
 - プレイヤー名は任意（20 文字まで）。空なら「プレイヤー1」「プレイヤー2」になります。
@@ -274,7 +296,8 @@ flowchart TD
 
 | エンドポイント | 処理 |
 |---|---|
-| `GET /api/rooms/{roomId}` | ストアから読み出し、トークンなどの内部項目を除いた `RoomState` を返す。ない・期限切れなら 404 |
+| `GET /api/rooms/{roomId}` | ストアから読み出し、トークンなどの内部項目を除いた `RoomState` を返す。ランダムマッチ待機中であれば生存ハートビートも更新する。ない・期限切れなら 404 |
+| `GET /api/rooms/random` | 期限切れを掃除したうえで、現在ランダムマッチで待機中のアクティブ人数（`waitingCount`）と鮮度秒数（`staleAfterSec`）を返す |
 | `GET /api/characters` | `?random=1` なら 1 体をランダムに返す。それ以外は `tier` / `motif` / `q`（名前・モチーフ・ティアの部分一致）で絞り込み、`page` / `limit`（最大 100）でページ分割 |
 | `GET /api/characters/{id}` | ID で 1 体を返す。数字以外は 400、存在しなければ 404 |
 | `POST /api/judge/preview` | ルームを使わずに「判定 → ダメージ計算」だけを実行する。演出テストや Adaption 接続の確認用で、状態は保存しない |
@@ -290,18 +313,23 @@ flowchart TD
 
 | 項目 | memory | redis（Upstash REST） |
 |---|---|---|
-| 保存先 | `globalThis` 上の Map（HMR で再読み込みされても消えない） | `shiplab:room:{id}` / `shiplab:wait:{passcode}` / `shiplab:lock:{key}` |
+| 保存先 | `globalThis` 上の Map（HMR で再読み込みされても消えない） | `shiplab:room:{id}` / `shiplab:wait:{passcode}` / `shiplab:random:queue`（ZSET） / `shiplab:lock:{key}` |
 | ルームの有効期限 | WAITING は 15 分、それ以外は 2 時間（保存のたびに延長） | 同じ（`SET ... EX`） |
 | ロック | Map + 期限 | `SET NX PX` |
-| ロック解放・待機解除 | トークンが一致するときだけ削除 | Lua スクリプトで「一致するときだけ削除」を一度に実行 |
+| ロック解放・待機解除 | トークンが一致するときだけ削除 | Lua スクリプトで「一致するときだけ削除」・ZSET の更新/期限切れ掃除をアトミックに実行 |
 | 向いている環境 | ローカル開発、単一プロセス | Vercel など複数インスタンスで動く本番 |
 
-ロックは 2 種類あります。
+ロックは 3 種類あります。
 
-- `join:{normalizedPasscode}`（TTL 5 秒）: 同じあいことばの同時 join で、ルームが 2 つできたり 3 人目が入ったりするのを防ぎます。
-- `room:{roomId}`（TTL 20 秒）: 同じルームへの attack / leave を 1 つずつ処理させます。
+- `join:passcode:{normalizedPasscode}`（TTL 5 秒）: 同じあいことばの同時 join で、ルームが 2 つできたり 3 人目が入ったりするのを防ぎます。
+- `join:random`（TTL 5 秒）: ランダムマッチの同時 join を直列化し、同じ待機ルームへ複数人が重複参加するのを防ぎます。
+- `room:{roomId}`（TTL 20 秒）: 同じルームへの join（マッチ成立） / attack / leave を 1 つずつ処理させます。
 
-> **注意**: memory ストアはプロセスごとに別々です。サーバーレス環境（Vercel）では P1 と P2 のリクエストが別のインスタンスに届くことがあり、ルームが見つからなくなります。本番では必ず redis を設定してください。
+> **注意（Vercel 複数インスタンス本番運用）**:
+> - `memory` ストアはプロセスごとに独立しているため、Vercel の複数サーバーレスインスタンス間ではルームやランダム待機キューが共有されません。本番では必ず `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`（または Vercel Marketplace 連携の `KV_REST_API_URL` / `KV_REST_API_TOKEN`）を設定し、`STORAGE_PROVIDER=memory` は設定しないでください。
+> - `VERCEL_ENV=production` で `STORAGE_PROVIDER` 未指定のまま Redis REST 認証情報がない場合は、サイレントな `memory` フォールバックによるインスタンス分断障害を防ぐため `503 REDIS_NOT_CONFIGURED` でフェイルファストします。
+> - デプロイ後は `GET /api/health` で `"storageProvider": "redis"` かつ `warnings` がないことを確認してください。
+> - ランダム待機キューの Lua スクリプトは単一キー（`shiplab:random:queue`）のみを操作し、複数ルーム取得は Upstash REST `/pipeline` を使用するため、`CROSSSLOT` 制約を受けず最小 RTT で動作します。
 
 ---
 
@@ -321,7 +349,8 @@ flowchart TD
 | `TURN_TIME_LIMIT_SEC` | `40` | 2 ターン目以降の制限時間（秒） |
 | `TURN_ANIMATION_BUFFER_SEC` | `5` | ターン 2 以降の攻撃演出猶予（秒） |
 | `TURN_DEADLINE_GRACE_MS` | `1500` | 締切判定時の通信遅延猶予（ms） |
-| `NEXT_PUBLIC_IMAGE_BASE_URL` | `/character-images` | キャラ画像の配信元 |
+| `RANDOM_QUEUE_STALE_SEC` | `25` | ランダムマッチ待機キューでポーリング途絶後に除外するまでの秒数 |
+| `NEXT_PUBLIC_IMAGE_BASE_URL` | `/character-images` | キャラ画像の配信ベースURL |
 
 `.env.local` がなくても `mock` + `memory` でそのまま起動できます。
 

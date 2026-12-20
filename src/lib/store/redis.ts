@@ -48,6 +48,17 @@ else
 end
 `;
 
+const UPSERT_RANDOM_QUEUE_LUA = `
+redis.call("ZADD", KEYS[1], ARGV[1], ARGV[2])
+redis.call("EXPIRE", KEYS[1], ARGV[3])
+return 1
+`;
+
+const LIST_ACTIVE_RANDOM_QUEUE_LUA = `
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", "(" .. ARGV[1])
+return redis.call("ZRANGEBYSCORE", KEYS[1], ARGV[1], "+inf", "LIMIT", 0, ARGV[2])
+`;
+
 export class UpstashRedisRoomStore implements RoomStore {
   readonly providerType = "redis" as const;
 
@@ -101,12 +112,61 @@ export class UpstashRedisRoomStore implements RoomStore {
     }
   }
 
+  /** Upstash REST /pipeline を用いて複数コマンドを単一 HTTP 往復で実行（CROSSSLOT 回避） */
+  private async pipeline<T = unknown>(commands: Array<Array<string | number>>): Promise<T[]> {
+    if (commands.length === 0) return [];
+    const { url, token } = this.getConfig();
+    const controller = new AbortController();
+    const timeoutMs = getRedisTimeoutMs();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(`${url}/pipeline`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(commands),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        throw new ApiError(502, "STORE_ERROR", `Redis RESTパイプラインエラー (HTTP ${res.status})`);
+      }
+
+      const payloads = (await res.json()) as Array<{ result?: T; error?: string }>;
+      if (!Array.isArray(payloads)) {
+        throw new ApiError(502, "STORE_ERROR", "Redis パイプライン応答形式が不正です。");
+      }
+      return payloads.map((payload) => {
+        if (payload?.error) {
+          throw new ApiError(502, "STORE_ERROR", `Redisコマンドエラー: ${payload.error}`);
+        }
+        return payload.result as T;
+      });
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new ApiError(504, "STORE_TIMEOUT", "Redis への接続がタイムアウトしました。");
+      }
+      throw new ApiError(502, "STORE_ERROR", "Redis への通信に失敗しました。");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private roomKey(roomId: string): string {
     return `shiplab:room:${roomId}`;
   }
 
   private waitingKey(normalizedPasscode: string): string {
     return `shiplab:wait:${normalizedPasscode}`;
+  }
+
+  private randomQueueKey(): string {
+    return "shiplab:random:queue";
   }
 
   private lockKey(key: string): string {
@@ -117,6 +177,17 @@ export class UpstashRedisRoomStore implements RoomStore {
     const raw = await this.command<string | null>(["GET", this.roomKey(roomId)]);
     if (!raw) return null;
     return JSON.parse(raw) as StoredRoom;
+  }
+
+  async getRooms(roomIds: string[]): Promise<Array<StoredRoom | null>> {
+    if (roomIds.length === 0) return [];
+    if (roomIds.length === 1) {
+      return [await this.getRoom(roomIds[0])];
+    }
+    const rawList = await this.pipeline<string | null>(
+      roomIds.map((id) => ["GET", this.roomKey(id)]),
+    );
+    return rawList.map((raw) => (raw ? (JSON.parse(raw) as StoredRoom) : null));
   }
 
   async saveRoom(room: StoredRoom): Promise<void> {
@@ -147,6 +218,39 @@ export class UpstashRedisRoomStore implements RoomStore {
       this.waitingKey(normalizedPasscode),
       expectedRoomId,
     ]);
+  }
+
+  async upsertRandomWaitingRoom(roomId: string, nowMs: number): Promise<void> {
+    await this.command([
+      "EVAL",
+      UPSERT_RANDOM_QUEUE_LUA,
+      1,
+      this.randomQueueKey(),
+      String(nowMs),
+      roomId,
+      String(WAITING_TTL_SEC),
+    ]);
+  }
+
+  async removeRandomWaitingRoom(roomId: string): Promise<void> {
+    await this.command(["ZREM", this.randomQueueKey(), roomId]);
+  }
+
+  async removeRandomWaitingRooms(roomIds: string[]): Promise<void> {
+    if (roomIds.length === 0) return;
+    await this.command(["ZREM", this.randomQueueKey(), ...roomIds]);
+  }
+
+  async listActiveRandomWaitingRoomIds(minHeartbeatMs: number, limit = 50): Promise<string[]> {
+    const result = await this.command<string[] | null>([
+      "EVAL",
+      LIST_ACTIVE_RANDOM_QUEUE_LUA,
+      1,
+      this.randomQueueKey(),
+      String(minHeartbeatMs),
+      String(limit),
+    ]);
+    return Array.isArray(result) ? result : [];
   }
 
   async acquireLock(key: string, ttlMs: number): Promise<string | null> {
