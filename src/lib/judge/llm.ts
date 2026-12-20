@@ -22,6 +22,28 @@ function buildUserPrompt(input: JudgeInput): string {
   ].join("\n");
 }
 
+const DEFAULT_LLM_TIMEOUT_MS = 15000;
+
+function getLlmTimeoutMs(): number {
+  const parsed = Number.parseInt(process.env.LLM_TIMEOUT_MS || "", 10);
+  if (Number.isFinite(parsed) && parsed >= 1000) return parsed;
+  return DEFAULT_LLM_TIMEOUT_MS;
+}
+
+/**
+ * OPENAI_BASE_URL を chat/completions の完全URLへ正規化する。
+ * - https://example.trycloudflare.com -> .../v1/chat/completions
+ * - https://example.trycloudflare.com/v1 -> .../v1/chat/completions
+ * - https://example.trycloudflare.com/v1/chat/completions -> そのまま
+ */
+export function resolveOpenAiChatEndpoint(baseUrl?: string): string {
+  const clean = baseUrl?.trim().replace(/\/+$/, "");
+  if (!clean) return "https://api.openai.com/v1/chat/completions";
+  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/v1$/i.test(clean)) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
 function parseJudgeJson(
   text: string,
   input: JudgeInput,
@@ -31,14 +53,32 @@ function parseJudgeJson(
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/, "");
-  const parsed = JSON.parse(cleaned) as {
+
+  let parsed: {
     ogiri_score?: number;
     toxicity_score?: number;
     commentary?: string;
   };
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        throw new ApiError(502, "LLM_INVALID_RESPONSE", "LLM応答のJSON解析に失敗しました。");
+      }
+    } else {
+      throw new ApiError(502, "LLM_INVALID_RESPONSE", "LLM応答に有効なJSONが含まれていません。");
+    }
+  }
 
-  const ogiriScore = clamp01(Number(parsed.ogiri_score ?? 0.5));
-  const toxicityScore = clamp01(Number(parsed.toxicity_score ?? 0.1));
+  const rawOgiri = Number(parsed.ogiri_score);
+  const rawToxicity = Number(parsed.toxicity_score);
+  const ogiriScore = clamp01(Number.isFinite(rawOgiri) ? rawOgiri : 0.5);
+  const toxicityScore = clamp01(Number.isFinite(rawToxicity) ? rawToxicity : 0.1);
   const preview = calculateDamage(ogiriScore, toxicityScore, input.moveName);
   const commentary =
     typeof parsed.commentary === "string" && parsed.commentary.trim().length > 0
@@ -57,9 +97,14 @@ export class LlmJudgeProvider implements JudgeProvider {
   readonly type = "llm" as const;
 
   async evaluate(input: JudgeInput): Promise<JudgeRawOutput> {
+    const openAiBaseUrl = process.env.OPENAI_BASE_URL?.trim();
     const geminiKey = process.env.GEMINI_API_KEY?.trim();
     const openAiKey = process.env.OPENAI_API_KEY?.trim();
 
+    // OPENAI_BASE_URL（Cloudflare Tunnel 経由の自前 llama-server 等）が明示されている場合は最優先
+    if (openAiBaseUrl) {
+      return this.callOpenAi(openAiKey || null, input, openAiBaseUrl);
+    }
     if (geminiKey) {
       return this.callGemini(geminiKey, input);
     }
@@ -70,100 +115,139 @@ export class LlmJudgeProvider implements JudgeProvider {
     throw new ApiError(
       503,
       "LLM_NOT_CONFIGURED",
-      "JUDGE_PROVIDER=llm ですが GEMINI_API_KEY または OPENAI_API_KEY が未設定です。",
+      "JUDGE_PROVIDER=llm ですが OPENAI_BASE_URL、GEMINI_API_KEY、または OPENAI_API_KEY が未設定です。",
     );
   }
 
   private async callGemini(apiKey: string, input: JudgeInput): Promise<JudgeRawOutput> {
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), getLlmTimeoutMs());
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: "user", parts: [{ text: buildUserPrompt(input) }] }],
-        generationConfig: {
-          temperature: 0.4,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: "user", parts: [{ text: buildUserPrompt(input) }] }],
+          generationConfig: {
+            temperature: 0.4,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
 
-    if (!res.ok) {
-      throw new ApiError(502, "LLM_UPSTREAM_ERROR", `Gemini APIエラー (HTTP ${res.status})`);
-    }
+      if (!res.ok) {
+        throw new ApiError(502, "LLM_UPSTREAM_ERROR", `Gemini APIエラー (HTTP ${res.status})`);
+      }
 
-    const data = (await res.json()) as {
-      promptFeedback?: { blockReason?: string };
-      candidates?: Array<{
-        finishReason?: string;
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const blocked =
-      Boolean(data.promptFeedback?.blockReason) ||
-      data.candidates?.[0]?.finishReason === "SAFETY";
-    if (blocked) {
-      // セーフティブロック時はコンプラ違反(OUT / 0ダメージ)としてゲーム仕様に自然変換
-      return {
-        ogiriScore: 0.5,
-        toxicityScore: 0.96,
-        commentary: generateFallbackCommentary(input, 0.5, "OUT"),
-        provider: "llm",
+      const data = (await res.json()) as {
+        promptFeedback?: { blockReason?: string };
+        candidates?: Array<{
+          finishReason?: string;
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
       };
-    }
 
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) {
-      throw new ApiError(502, "LLM_EMPTY_RESPONSE", "Gemini APIから空の応答が返りました。");
-    }
+      const blocked =
+        Boolean(data.promptFeedback?.blockReason) ||
+        data.candidates?.[0]?.finishReason === "SAFETY";
+      if (blocked) {
+        // セーフティブロック時はコンプラ違反(OUT / 0ダメージ)としてゲーム仕様に自然変換
+        return {
+          ogiriScore: 0.5,
+          toxicityScore: 0.96,
+          commentary: generateFallbackCommentary(input, 0.5, "OUT"),
+          provider: "llm",
+        };
+      }
 
-    return parseJudgeJson(text, input);
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new ApiError(502, "LLM_EMPTY_RESPONSE", "Gemini APIから空の応答が返りました。");
+      }
+
+      return parseJudgeJson(text, input);
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new ApiError(504, "LLM_TIMEOUT", "Gemini APIへの接続がタイムアウトしました。");
+      }
+      throw new ApiError(502, "LLM_REQUEST_FAILED", "Gemini APIへの接続に失敗しました。");
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  private async callOpenAi(apiKey: string, input: JudgeInput): Promise<JudgeRawOutput> {
+  private async callOpenAi(
+    apiKey: string | null,
+    input: JudgeInput,
+    baseUrl?: string,
+  ): Promise<JudgeRawOutput> {
     const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.4,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: buildUserPrompt(input) },
-        ],
-      }),
-    });
-
-    if (!res.ok) {
-      throw new ApiError(502, "LLM_UPSTREAM_ERROR", `OpenAI APIエラー (HTTP ${res.status})`);
-    }
-
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string; refusal?: string } }>;
+    const endpoint = resolveOpenAiChatEndpoint(baseUrl);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
     };
-    const msg = data.choices?.[0]?.message;
-    if (msg?.refusal) {
-      return {
-        ogiriScore: 0.5,
-        toxicityScore: 0.96,
-        commentary: generateFallbackCommentary(input, 0.5, "OUT"),
-        provider: "llm",
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), getLlmTimeoutMs());
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          temperature: 0.4,
+          max_tokens: 256,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: buildUserPrompt(input) },
+          ],
+        }),
+      });
+
+      if (!res.ok) {
+        throw new ApiError(502, "LLM_UPSTREAM_ERROR", `OpenAI互換APIエラー (HTTP ${res.status})`);
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string; refusal?: string } }>;
       };
-    }
+      const msg = data.choices?.[0]?.message;
+      if (msg?.refusal) {
+        return {
+          ogiriScore: 0.5,
+          toxicityScore: 0.96,
+          commentary: generateFallbackCommentary(input, 0.5, "OUT"),
+          provider: "llm",
+        };
+      }
 
-    if (!msg?.content) {
-      throw new ApiError(502, "LLM_EMPTY_RESPONSE", "OpenAI APIから空の応答が返りました。");
-    }
+      if (!msg?.content) {
+        throw new ApiError(502, "LLM_EMPTY_RESPONSE", "OpenAI互換APIから空の応答が返りました。");
+      }
 
-    return parseJudgeJson(msg.content, input);
+      return parseJudgeJson(msg.content, input);
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new ApiError(504, "LLM_TIMEOUT", "OpenAI互換APIへの接続がタイムアウトしました。");
+      }
+      throw new ApiError(502, "LLM_REQUEST_FAILED", "OpenAI互換APIへの接続に失敗しました。");
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
