@@ -111,3 +111,16 @@ export function useRevealSeen(roomId: string, slot: PlayerSlot | null): boolean 
 export function markRevealSeen(roomId: string, slot: PlayerSlot) {
   writeItem(revealKey(roomId, slot), "1");
 }
+
+const introKey = (roomId: string, slot: PlayerSlot) => `shiplab:intro:${roomId}:${slot}`;
+
+/** マッチ直後の「遊び方」案内をこのタブで見たか。undefined は読み込み前 */
+export function useIntroSeen(roomId: string, slot: PlayerSlot | null): boolean | undefined {
+  const raw = useStoredValue(slot ? introKey(roomId, slot) : "shiplab:intro:none");
+  if (raw === undefined) return undefined;
+  return slot === null || raw === "1";
+}
+
+export function markIntroSeen(roomId: string, slot: PlayerSlot) {
+  writeItem(introKey(roomId, slot), "1");
+}

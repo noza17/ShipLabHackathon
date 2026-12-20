@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { attack, isApiError, leaveRoom } from "../api";
 import { computeDisplayHp, lastTurnNumber } from "../display";
 import { usePrefersReducedMotion, useTurnPhase } from "../hooks";
-import { clearPlayerSession, markRevealSeen, usePlayerSession, useRevealSeen } from "../session";
+import { clearPlayerSession, markIntroSeen, markRevealSeen, useIntroSeen, usePlayerSession, useRevealSeen } from "../session";
 import { useRoomSync } from "../useRoomSync";
+import { BattleIntro } from "./BattleIntro";
 import { BattleView } from "./BattleView";
 import { CharacterReveal } from "./CharacterReveal";
 import { ResultView } from "./ResultView";
@@ -23,6 +24,7 @@ export function RoomScreen({ roomId }: { roomId: string }) {
   // 演出が終わってからポーリング（マッチング待ち・バトル開始の反映）を再開する
   const revealSeen = useRevealSeen(roomId, mySlot);
   const { room, applyRoom, refresh, notFound, offline } = useRoomSync(roomId, { paused: revealSeen === false });
+  const introSeen = useIntroSeen(roomId, mySlot);
   const reducedMotion = usePrefersReducedMotion();
 
   const [sending, setSending] = useState(false);
@@ -174,6 +176,15 @@ export function RoomScreen({ roomId }: { roomId: string }) {
     <>
       {/* キャラ決定の演出中は後ろの画面（待機・バトル）を出さない */}
       {!showReveal && view}
+
+      {/* マッチ直後（まだ 1 ターン目）に 3 秒だけ「相手をイジってダメージを与えよう」を案内する */}
+      {!showReveal && introSeen === false && mySlot !== null && myPlayer !== null && room.status === "BATTLE" && room.turns.length === 0 && (
+        <BattleIntro
+          me={myPlayer}
+          opponent={mySlot === "p1" ? room.players.p2 : room.players.p1}
+          onDone={() => markIntroSeen(roomId, mySlot)}
+        />
+      )}
 
       {showReveal && (
         <CharacterReveal

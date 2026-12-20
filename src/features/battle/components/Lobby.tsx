@@ -128,10 +128,10 @@ export function Lobby() {
           ON AIR · 1 VS 1
         </span>
         <h1 className="mb-gutter-xs flex flex-col items-center gap-gutter-xs">
-          <span className="-rotate-2 rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-md font-headline text-display-lg text-on-primary-container shadow-comic">
-            イジり
+          <span className="-rotate-2 rounded-sm border-2 border-outline-variant bg-primary-container px-gutter-md font-headline text-display-lg-mobile text-on-primary-container shadow-comic">
+            レスバで決めろ！
           </span>
-          <span className="rotate-1 font-headline text-display-lg text-on-surface">レスバトル</span>
+          <span className="mt-2 rotate-1 font-headline text-display-lg text-on-surface">イジり王！</span>
           {/* キャラ数のスタンプ。タイトルの一部として読み上げる */}
           <span className="mt-gutter-xs inline-flex -rotate-2 items-baseline gap-1 rounded-sm whitespace-nowrap border-2 border-outline-variant bg-secondary px-gutter-sm py-0.5 text-on-secondary shadow-comic-sm">
             <span className="font-headline text-label-sm md:text-label-lg">キャラ</span>

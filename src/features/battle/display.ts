@@ -50,12 +50,13 @@ export function playerLabel(room: RoomState, slot: PlayerSlot): string {
   return getPlayer(room, slot)?.name ?? (slot === "p1" ? "プレイヤー1" : "プレイヤー2");
 }
 
-/** これ以上のダメージで画面全体を覆う大ダメージ演出を出す */
-export const BIG_DAMAGE_THRESHOLD = 3000;
+/** 受けた側の最大 HP のこの割合以上のダメージで、画面全体を覆う大ダメージ演出を出す */
+export const BIG_DAMAGE_HP_RATIO = 0.4;
 
-/** 画面全体を覆う大ダメージ演出の対象か（コンプラ違反・1 回目の時間切れは除く） */
-export function isBigHit(turn: TurnLog): boolean {
-  return turn.ethicsStatus !== "OUT" && turn.damage >= BIG_DAMAGE_THRESHOLD;
+/** 画面全体を覆う大ダメージ演出の対象か（受けた側の最大 HP の 4 割以上。コンプラ違反・1 回目の時間切れは除く） */
+export function isBigHit(turn: TurnLog, defenderMaxHp: number | null | undefined): boolean {
+  if (!defenderMaxHp || turn.ethicsStatus === "OUT") return false;
+  return turn.damage >= defenderMaxHp * BIG_DAMAGE_HP_RATIO;
 }
 
 export function isCritical(turn: TurnLog): boolean {

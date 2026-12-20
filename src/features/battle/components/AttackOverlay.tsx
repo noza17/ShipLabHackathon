@@ -58,6 +58,8 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
   const out = current?.ethicsStatus === "OUT";
   const critical = current ? isCritical(current) : false;
   const defender = current ? getPlayer(room, current.defender) : null;
+  // 自分が攻撃する側のときは、画面全体を暗くしたりフラッシュで覆ったりしない（結果カードだけ出す）
+  const attacking = current ? mySlot !== null && current.attacker === mySlot : true;
   const moveText = current ? (out && visible >= 2 ? "■■■■■■" : current.moveName) : pendingMove;
 
   return (
@@ -65,19 +67,26 @@ export function AttackOverlay({ room, mySlot, current, phase, pendingMove, onSki
       aria-label="ジャッジ結果"
       aria-live="assertive"
       onClick={current ? onSkip : undefined}
-      className={`fixed inset-0 z-30 flex animate-fade-in items-center justify-center bg-secondary/55 p-gutter-md ${
-        current ? "cursor-pointer" : ""
+      className={`fixed inset-0 z-30 flex animate-fade-in items-center justify-center p-gutter-md ${
+        attacking ? "pointer-events-none" : `bg-secondary/55 ${current ? "cursor-pointer" : ""}`
       }`}
     >
       {/* ヒットの瞬間の白フラッシュ */}
-      {current && visible === 2 && !out && (
+      {current && !attacking && visible === 2 && !out && (
         <span className="pointer-events-none absolute inset-0 animate-flash bg-white" aria-hidden />
       )}
 
-      {/* 3000 以上の大ダメージは画面全体を覆う */}
-      {current && visible === 2 && isBigHit(current) && <BigDamageBurst damage={current.damage} />}
+      {/* 受ける側の最大 HP の 4 割以上の大ダメージは画面全体を覆う */}
+      {current && !attacking && visible === 2 && isBigHit(current, defender?.maxHp) && (
+        <BigDamageBurst damage={current.damage} />
+      )}
 
-      <div className="relative flex w-full max-w-sm flex-col items-center gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic-lg md:max-w-md md:p-gutter-lg">
+      <div
+        onClick={attacking && current ? onSkip : undefined}
+        className={`relative flex w-full max-w-sm flex-col items-center gap-gutter-sm rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic-lg md:max-w-md md:p-gutter-lg ${
+          attacking && current ? "pointer-events-auto cursor-pointer" : ""
+        }`}
+      >
         <span className="rounded-sm bg-secondary px-gutter-sm font-label text-label-sm text-on-secondary">
           {current ? `TURN ${current.turnNumber} · ${nameOf(current.attacker)} の攻撃！` : "あなたの攻撃！"}
         </span>

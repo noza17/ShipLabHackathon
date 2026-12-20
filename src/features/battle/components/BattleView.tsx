@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useState } from "react";
 import type { PlayerSlot, RoomState, TurnLog } from "@/types/game";
-import { bonusBreakdown, formatMultiplier, otherSlot, playerLabel } from "../display";
+import { bonusBreakdown, formatMultiplier, getPlayer, otherSlot, playerLabel } from "../display";
 import { useTurnCountdown, type TurnPhase } from "../hooks";
 import { FINAL_COUNTDOWN_SEC, useBattleSounds } from "../useBattleSounds";
 import { CharacterCard } from "./CharacterCard";
@@ -64,7 +64,13 @@ export function BattleView({
     room.turnTimeLimitSec,
   );
 
-  useBattleSounds({ battling: room.status === "BATTLE", current, phase, countdown });
+  useBattleSounds({
+    battling: room.status === "BATTLE",
+    current,
+    phase,
+    countdown,
+    defenderMaxHp: current ? (getPlayer(room, current.defender)?.maxHp ?? null) : null,
+  });
 
   const p2 = room.players.p2;
   if (!p2) return null;

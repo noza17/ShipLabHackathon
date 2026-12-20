@@ -20,11 +20,14 @@ export function useBattleSounds({
   current,
   phase,
   countdown,
+  defenderMaxHp,
 }: {
   battling: boolean;
   current: TurnLog | null;
   phase: TurnPhase | null;
   countdown: number | null;
+  /** 演出中のターンで攻撃を受ける側の最大 HP（大ダメージ判定用） */
+  defenderMaxHp: number | null;
 }) {
   useEffect(() => {
     if (!battling) return;
@@ -54,7 +57,7 @@ export function useBattleSounds({
     else if (phase === 1) sfx.judge();
     else if (phase === 2) {
       if (current.ethicsStatus === "OUT") sfx.buzzer();
-      else if (isBigHit(current)) sfx.bigHit();
+      else if (isBigHit(current, defenderMaxHp)) sfx.bigHit();
       else sfx.hit(current.damage);
     }
     // current の中身はターン番号で決まるので、ターンと段階が変わったときだけ鳴らす
