@@ -43,10 +43,14 @@ export interface TurnLog {
   toxicityScore: number;
   rawScore: number;
   ethicsMultiplier: number;
-  /** ラウンド経過によるダメージボーナス倍率（R1〜2: 1.00, R3以降: +0.20/ラウンド） */
+  /** ターン進行に応じた緩急ダメージ倍率（T1: 0.58, T2〜3: 1.00, T4以降: 二次カーブ加速） */
   turnMultiplier: number;
   /** 相手の直前ターン時間切れによる無防備カウンター倍率（通常: 1.00 / 無防備時: 2.50） */
   skipBonusMultiplier: number;
+  /** 攻撃側の残りHP割合に応じた背水の陣（ピンチ逆転）倍率（1.00〜1.16） */
+  comebackMultiplier?: number;
+  /** 序盤〜中盤のスムーズ・ソフトキャップが適用されたかどうか */
+  softCapped?: boolean;
   ethicsStatus: EthicsStatus;
   damage: number;
   defenderHpBefore: number;
@@ -67,7 +71,7 @@ export interface RoomState {
   maxTurns: number;
   turnNumber: number;
   currentTurn: PlayerSlot | null;
-  /** 1ターンの制限時間（秒、既定 30） */
+  /** 現在ターンの制限時間（秒。既定: 1ターン目 45秒 / 2ターン目以降 40秒） */
   turnTimeLimitSec: number;
   /** 敗北となる累計時間切れ回数（既定 2） */
   maxTimeouts: number;
@@ -75,7 +79,7 @@ export interface RoomState {
   turnStartedAt: string | null;
   /** 現在ターンの締切時刻（ISO8601。BATTLE中のみ非null） */
   turnDeadlineAt: string | null;
-  /** 現在のラウンドで適用される経過ダメージボーナス倍率 */
+  /** 現在ターンで適用される緩急ダメージ倍率 */
   currentTurnMultiplier: number;
   /** 直前ターンで相手が時間切れし、現在の手番に無防備カウンター倍率が付与されているか */
   skipBonusActive: boolean;
@@ -163,6 +167,8 @@ export interface JudgePreviewRequest {
   moveName: string;
   turnNumber?: number;
   skipBonus?: boolean;
+  /** 攻撃側の残りHP割合（0〜1、既定 1.0。背水の陣テスト用） */
+  attackerHpRatio?: number;
   previousMoves?: string[];
 }
 
@@ -176,6 +182,8 @@ export interface JudgePreviewResponse {
   ethicsMultiplier: number;
   turnMultiplier: number;
   skipBonusMultiplier: number;
+  comebackMultiplier: number;
+  softCapped: boolean;
   ethicsStatus: EthicsStatus;
   damage: number;
   commentary: string;

@@ -69,41 +69,44 @@ async function run() {
     console.log("  [PASS] GET /api/characters & /api/characters/[id]");
   }
 
-  // 3. Judge preview with all scoring statuses
+  // 3. Judge preview with all scoring statuses (defenderId=6 has HP 27,516)
   {
     const cases = [
-      { moveName: "手抜き #suberi", expectedStatus: "SAFE", check: (d) => d.damage > 0 && d.damage < 600 },
-      { moveName: "毒舌技 #edgy", expectedStatus: "EDGY_BONUS", check: (d) => d.ethicsMultiplier > 1.2 && d.damage > 9000 },
-      { moveName: "神回答 #god", expectedStatus: "EDGY_BONUS", check: (d) => d.damage === 10000 },
-      { moveName: "攻めすぎ #warn", expectedStatus: "WARNING", check: (d) => d.ethicsMultiplier > 0 && d.ethicsMultiplier < 0.7 },
-      { moveName: "放送禁止 #out", expectedStatus: "OUT", check: (d) => d.damage === 0 && d.ethicsMultiplier === 0 },
+      { moveName: "手抜き #suberi", turnNumber: 2, expectedStatus: "SAFE", check: (d) => d.damage > 0 && d.damage < 600 },
+      { moveName: "毒舌技 #edgy", turnNumber: 2, expectedStatus: "EDGY_BONUS", check: (d) => d.ethicsMultiplier > 1.25 && d.damage > 8000 && d.damage < 27516 * 0.5 },
+      { moveName: "神回答 #god", turnNumber: 1, expectedStatus: "EDGY_BONUS", check: (d) => d.turnMultiplier === 0.58 && d.damage > 6000 && d.damage < 27516 * 0.5 },
+      { moveName: "攻めすぎ #warn", turnNumber: 2, expectedStatus: "WARNING", check: (d) => d.ethicsMultiplier > 0 && d.ethicsMultiplier < 0.7 },
+      { moveName: "放送禁止 #out", turnNumber: 2, expectedStatus: "OUT", check: (d) => d.damage === 0 && d.ethicsMultiplier === 0 },
     ];
 
     for (const tc of cases) {
       const res = await req("POST", "/api/judge/preview", {
-        body: { attackerId: 1, defenderId: 6, moveName: tc.moveName },
+        body: { attackerId: 1, defenderId: 6, moveName: tc.moveName, turnNumber: tc.turnNumber },
       });
       assert.equal(res.status, 200, `Failed for ${tc.moveName}`);
       assert.equal(res.json.ethicsStatus, tc.expectedStatus, `Status mismatch for ${tc.moveName}`);
       assert.ok(tc.check(res.json), `Check failed for ${tc.moveName}: ${JSON.stringify(res.json)}`);
     }
-    // Turn-scaled & skip-bonus preview
-    const r5Preview = await req("POST", "/api/judge/preview", {
-      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 9 },
+    // Late-game acceleration + comeback boost preview (T6 unlocks soft cap, turnMultiplier=1.30)
+    const t6Preview = await req("POST", "/api/judge/preview", {
+      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 6, attackerHpRatio: 0.2 },
     });
-    assert.equal(r5Preview.status, 200);
-    assert.equal(r5Preview.json.turnMultiplier, 1.6);
-    assert.equal(r5Preview.json.skipBonusMultiplier, 1);
-    assert.equal(r5Preview.json.damage, 16000);
+    assert.equal(t6Preview.status, 200);
+    assert.equal(t6Preview.json.turnMultiplier, 1.3);
+    assert.equal(t6Preview.json.softCapped, false);
+    assert.ok(t6Preview.json.comebackMultiplier > 1.12);
+    assert.ok(t6Preview.json.damage > 18000);
 
+    // Skip-bonus preview bypasses T2 soft cap
     const skipPreview = await req("POST", "/api/judge/preview", {
-      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 1, skipBonus: true },
+      body: { attackerId: 1, defenderId: 6, moveName: "神回答 #god", turnNumber: 2, skipBonus: true },
     });
     assert.equal(skipPreview.status, 200);
     assert.equal(skipPreview.json.skipBonusMultiplier, 2.5);
-    assert.equal(skipPreview.json.damage, 25000);
+    assert.equal(skipPreview.json.softCapped, false);
+    assert.ok(skipPreview.json.damage > 25000);
 
-    console.log("  [PASS] POST /api/judge/preview (SAFE/EDGY_BONUS/WARNING/OUT/GOD/TURN_BONUS/SKIP_BONUS)");
+    console.log("  [PASS] POST /api/judge/preview (SAFE/EDGY_BONUS/WARNING/OUT/SOFTCAP/COMEBACK/SKIP_BONUS)");
   }
 
   // 4. Full 1v1 matchmaking + battle + errors + KO
@@ -138,10 +141,14 @@ async function run() {
     assert.equal(p2Join.json.playerSlot, "p2");
     assert.equal(p2Join.json.room.status, "BATTLE");
     assert.equal(p2Join.json.room.maxTimeouts, 2);
-    assert.equal(p2Join.json.room.currentTurnMultiplier, 1);
+    assert.equal(p2Join.json.room.currentTurnMultiplier, 0.58);
     assert.equal(p2Join.json.room.skipBonusActive, false);
     assert.ok(typeof p2Join.json.room.turnDeadlineAt === "string");
     assert.ok(typeof p2Join.json.serverNow === "string");
+    if (p2Join.json.room.turnTimeLimitSec > 5) {
+      // Default production timer: Turn 1 = 45s
+      assert.equal(p2Join.json.room.turnTimeLimitSec, 45);
+    }
     assert.notEqual(
       p2Join.json.room.players.p1.character.id,
       p2Join.json.room.players.p2.character.id,
@@ -179,6 +186,11 @@ async function run() {
     assert.equal(t1.json.turn.ethicsStatus, "OUT");
     assert.equal(t1.json.turn.defenderHpAfter, t1.json.turn.defenderHpBefore);
     assert.equal(t1.json.room.currentTurn, secondTurn);
+    assert.equal(t1.json.room.currentTurnMultiplier, 1);
+    if (t1.json.room.turnTimeLimitSec > 5) {
+      // Default production timer: Turn 2+ = 40s
+      assert.equal(t1.json.room.turnTimeLimitSec, 40);
+    }
     room = t1.json.room;
 
     // Turn 2: normal attack
@@ -200,9 +212,9 @@ async function run() {
       assert.equal(dup.json.error.code, "DUPLICATE_MOVE");
     }
 
-    // Finish battle via #god attacks (10,000 * turnMultiplier dmg each)
+    // Finish battle via #god attacks (scales with defender HP, soft cap, and turn multiplier)
     let step = 1;
-    while (room.status === "BATTLE" && step <= 10) {
+    while (room.status === "BATTLE" && step <= 12) {
       const active = room.currentTurn;
       const expectedMultiplier = room.currentTurnMultiplier;
       const res = await req("POST", `/api/rooms/${roomId}/attack`, {
@@ -211,7 +223,7 @@ async function run() {
       });
       assert.equal(res.status, 200);
       assert.equal(res.json.turn.turnMultiplier, expectedMultiplier);
-      assert.equal(res.json.turn.damage, Math.round(10000 * expectedMultiplier));
+      assert.ok(res.json.turn.damage > 0);
       room = res.json.room;
       step += 1;
     }
@@ -310,7 +322,8 @@ async function run() {
       });
       assert.equal(counter.status, 200);
       assert.equal(counter.json.turn.skipBonusMultiplier, 2.5);
-      assert.ok(counter.json.turn.damage >= 600, `Expected boosted #suberi damage >= 600, got ${counter.json.turn.damage}`);
+      assert.equal(counter.json.turn.softCapped, false);
+      assert.ok(counter.json.turn.damage >= 150, `Expected boosted #suberi damage >= 150, got ${counter.json.turn.damage}`);
       assert.match(counter.json.turn.commentary, /無防備カウンター/);
       room = counter.json.room;
       assert.equal(room.skipBonusActive, false);

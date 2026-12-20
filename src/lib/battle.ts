@@ -23,7 +23,8 @@ import type {
 } from "@/types/game";
 
 export const MAX_TURNS = 20;
-export const DEFAULT_TURN_TIME_LIMIT_SEC = 30;
+export const DEFAULT_FIRST_TURN_TIME_LIMIT_SEC = 45;
+export const DEFAULT_TURN_TIME_LIMIT_SEC = 40;
 export const DEFAULT_TURN_ANIMATION_BUFFER_SEC = 5;
 export const DEFAULT_TURN_DEADLINE_GRACE_MS = 1500;
 export const MAX_TIMEOUTS = 2;
@@ -39,10 +40,18 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function getTurnTimeLimitSec(): number {
-  const parsed = Number.parseInt(process.env.TURN_TIME_LIMIT_SEC || "", 10);
-  if (Number.isFinite(parsed) && parsed >= 1) return parsed;
-  return DEFAULT_TURN_TIME_LIMIT_SEC;
+export function getTurnTimeLimitSec(turnNumber = 2): number {
+  const genericParsed = Number.parseInt(process.env.TURN_TIME_LIMIT_SEC || "", 10);
+  const hasGeneric = Number.isFinite(genericParsed) && genericParsed >= 1;
+
+  if (turnNumber <= 1) {
+    const firstParsed = Number.parseInt(process.env.FIRST_TURN_TIME_LIMIT_SEC || "", 10);
+    if (Number.isFinite(firstParsed) && firstParsed >= 1) return firstParsed;
+    if (hasGeneric) return genericParsed;
+    return DEFAULT_FIRST_TURN_TIME_LIMIT_SEC;
+  }
+
+  return hasGeneric ? genericParsed : DEFAULT_TURN_TIME_LIMIT_SEC;
 }
 
 export function getTurnAnimationBufferSec(): number {
@@ -91,7 +100,7 @@ function hydrateStoredRoom(raw: StoredRoom): StoredRoom {
   const turnTimeLimitSec =
     typeof raw.turnTimeLimitSec === "number" && raw.turnTimeLimitSec >= 1
       ? raw.turnTimeLimitSec
-      : getTurnTimeLimitSec();
+      : getTurnTimeLimitSec(raw.turnNumber || 1);
   const maxTimeouts =
     typeof raw.maxTimeouts === "number" && raw.maxTimeouts >= 1 ? raw.maxTimeouts : MAX_TIMEOUTS;
   const skipBonusActive = Boolean(raw.skipBonusActive);
@@ -107,7 +116,7 @@ function hydrateStoredRoom(raw: StoredRoom): StoredRoom {
     turnStartedAt: raw.turnStartedAt ?? null,
     turnDeadlineAt: raw.turnDeadlineAt ?? null,
     currentTurnMultiplier:
-      typeof raw.currentTurnMultiplier === "number" && raw.currentTurnMultiplier >= 1
+      typeof raw.currentTurnMultiplier === "number" && raw.currentTurnMultiplier > 0
         ? raw.currentTurnMultiplier
         : calcTurnMultiplier(raw.turnNumber || 1),
     skipBonusActive,
@@ -357,6 +366,7 @@ function applyTimeoutIfExpired(room: StoredRoom, nowMs: number): TimeoutResoluti
   } else {
     room.turnNumber += 1;
     room.currentTurn = opponentSlot;
+    room.turnTimeLimitSec = getTurnTimeLimitSec(room.turnNumber);
     room.currentTurnMultiplier = calcTurnMultiplier(room.turnNumber);
     room.skipBonusActive = true;
     room.skipBonusMultiplier = SKIP_BONUS_MULTIPLIER;
@@ -402,7 +412,8 @@ export async function joinOrCreateRoom(input: {
         const nowMs = Date.now();
         const now = new Date(nowMs).toISOString();
         const firstTurn: PlayerSlot = randomInt(0, 2) === 0 ? "p1" : "p2";
-        const window = computeTurnWindow(nowMs, existing.turnTimeLimitSec, false);
+        const firstTurnLimit = getTurnTimeLimitSec(1);
+        const window = computeTurnWindow(nowMs, firstTurnLimit, false);
 
         const updated: StoredRoom = {
           ...existing,
@@ -410,6 +421,7 @@ export async function joinOrCreateRoom(input: {
           version: existing.version + 1,
           turnNumber: 1,
           currentTurn: firstTurn,
+          turnTimeLimitSec: firstTurnLimit,
           turnStartedAt: window.turnStartedAt,
           turnDeadlineAt: window.turnDeadlineAt,
           currentTurnMultiplier: calcTurnMultiplier(1),
@@ -447,7 +459,7 @@ export async function joinOrCreateRoom(input: {
     const p1Name = normalizePlayerName(input.playerName, "プレイヤー1");
     const p1 = makeBattlePlayer("p1", p1Name);
     const now = new Date().toISOString();
-    const turnTimeLimitSec = getTurnTimeLimitSec();
+    const turnTimeLimitSec = getTurnTimeLimitSec(1);
 
     const created: StoredRoom = {
       roomId,
@@ -462,7 +474,7 @@ export async function joinOrCreateRoom(input: {
       maxTimeouts: MAX_TIMEOUTS,
       turnStartedAt: null,
       turnDeadlineAt: null,
-      currentTurnMultiplier: 1,
+      currentTurnMultiplier: calcTurnMultiplier(1),
       skipBonusActive: false,
       skipBonusMultiplier: 1,
       winner: null,
@@ -618,6 +630,9 @@ export async function executeAttack(input: {
     const scored = calculateDamage(judgeResult.ogiriScore, judgeResult.toxicityScore, moveName, {
       turnNumber: room.turnNumber,
       skipBonusMultiplier: appliedSkipBonus,
+      defenderMaxHp: defender.maxHp,
+      attackerCurrentHp: attacker.currentHp,
+      attackerMaxHp: attacker.maxHp,
     });
 
     const defenderHpBefore = defender.currentHp;
@@ -625,10 +640,19 @@ export async function executeAttack(input: {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
 
+    const tags: string[] = [];
+    if (scored.ethicsStatus !== "OUT" && scored.damage > 0) {
+      if (appliedSkipBonus > 1) {
+        tags.push(`無防備カウンター×${appliedSkipBonus}`);
+      } else if (room.turnNumber === 1 && scored.turnMultiplier < 1) {
+        tags.push(`先攻初手×${scored.turnMultiplier}`);
+      }
+      if (scored.comebackMultiplier >= 1.08) {
+        tags.push(`背水の陣×${scored.comebackMultiplier.toFixed(2)}`);
+      }
+    }
     const commentary =
-      appliedSkipBonus > 1 && scored.ethicsStatus !== "OUT" && scored.damage > 0
-        ? `【無防備カウンター×${appliedSkipBonus}】${judgeResult.commentary}`
-        : judgeResult.commentary;
+      tags.length > 0 ? `【${tags.join("・")}】${judgeResult.commentary}` : judgeResult.commentary;
 
     const turnLog: TurnLog = {
       turnNumber: room.turnNumber,
@@ -641,6 +665,8 @@ export async function executeAttack(input: {
       ethicsMultiplier: scored.ethicsMultiplier,
       turnMultiplier: scored.turnMultiplier,
       skipBonusMultiplier: scored.skipBonusMultiplier,
+      comebackMultiplier: scored.comebackMultiplier,
+      softCapped: scored.softCapped,
       ethicsStatus: scored.ethicsStatus,
       damage: scored.damage,
       defenderHpBefore,
@@ -670,6 +696,7 @@ export async function executeAttack(input: {
     } else {
       room.turnNumber += 1;
       room.currentTurn = defenderSlot;
+      room.turnTimeLimitSec = getTurnTimeLimitSec(room.turnNumber);
       room.currentTurnMultiplier = calcTurnMultiplier(room.turnNumber);
       const window = computeTurnWindow(nowMs, room.turnTimeLimitSec, true);
       room.turnStartedAt = window.turnStartedAt;

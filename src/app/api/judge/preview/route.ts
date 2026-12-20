@@ -27,6 +27,10 @@ export async function POST(req: Request) {
         ? body.turnNumber
         : 1;
     const skipBonusMultiplier = body.skipBonus === true ? SKIP_BONUS_MULTIPLIER : 1;
+    const attackerHpRatio =
+      typeof body.attackerHpRatio === "number" && Number.isFinite(body.attackerHpRatio)
+        ? Math.max(0, Math.min(1, body.attackerHpRatio))
+        : 1;
     const previousMoves = Array.isArray(body.previousMoves)
       ? body.previousMoves.filter((m): m is string => typeof m === "string")
       : [];
@@ -42,6 +46,9 @@ export async function POST(req: Request) {
     const scored = calculateDamage(judgeResult.ogiriScore, judgeResult.toxicityScore, moveName, {
       turnNumber,
       skipBonusMultiplier,
+      defenderMaxHp: defender.hp,
+      attackerCurrentHp: Math.round(attacker.hp * attackerHpRatio),
+      attackerMaxHp: attacker.hp,
     });
 
     const response: JudgePreviewResponse = {
@@ -54,6 +61,8 @@ export async function POST(req: Request) {
       ethicsMultiplier: scored.ethicsMultiplier,
       turnMultiplier: scored.turnMultiplier,
       skipBonusMultiplier: scored.skipBonusMultiplier,
+      comebackMultiplier: scored.comebackMultiplier,
+      softCapped: scored.softCapped,
       ethicsStatus: scored.ethicsStatus,
       damage: scored.damage,
       commentary: judgeResult.commentary,

@@ -12,10 +12,10 @@
 - **対戦形式**: 1対1のルーム対戦（同じ「あいことば」を入力した2人が自動マッチング）
 - **キャラ選出**: 2,026体から試合ごとに完全ランダム（同一試合内での重複なし）
 - **ターン進行**: 交互ターン制（先攻は50/50でランダム決定、最大20ターン＝各10ラウンド）
-- **ターン時間制限**: 1ターン **30秒**（ターン2以降は攻撃演出＋通信用の猶予 +5秒 を加算した締切時刻 `turnDeadlineAt` を設定）。
-  - **1回目の時間切れ**: ターン強制スキップ（0ダメージ）となり、直後の相手ターンの攻撃に **2.5倍の無防備カウンターボーナス** が付与される
-  - **2回目の時間切れ**: 相手から **99,999 ダメージの天罰カウンター** を受けて HP 0 となり即敗北（`finishReason: "TIMEOUT"`）
-- **長期化防止ダメージボーナス**: ラウンド経過（`round = ceil(turnNumber / 2)`）に応じてダメージ倍率＆上限が上昇（R1〜2: `×1.00`、R3以降: 毎ラウンド `+0.20` で最大 `×2.60`）。ただし `OUT`（コンプラ違反）は常に `0` ダメージ
+- **ターン時間制限**: **先攻 1 ターン目は 45 秒、2 ターン目以降は 40 秒**（ターン 2 以降は攻撃演出＋通信用の猶予 +5 秒を加算した締切時刻 `turnDeadlineAt` を設定）。
+  - **1 回目の時間切れ**: ターン強制スキップ（0 ダメージ）となり、直後の相手ターンの攻撃に **2.5 倍の無防備カウンターボーナス** が付与される（ソフトキャップも解除）
+  - **2 回目の時間切れ**: 相手から **99,999 ダメージの天罰カウンター** を受けて HP 0 となり即敗北（`finishReason: "TIMEOUT"`）
+- **バランス調整ダメージモデル**: 防御側 HP ブレンド基準（`0.90 × 相手HP + 0.10 × 9,500`）× 倫理倍率（毒舌最大 `1.30`、`OUT` は `0` 固定）× 緩急ターン倍率（T1: `0.58` / T2〜3: `1.00` / T4〜: 二次カーブ加速で最大 `3.20`）× 背水の陣（残り HP に応じ最大 `1.16`）＋ T1〜T5 スムーズソフトキャップ（T6 以降解除）。詳細は [`docs/damage-formula.md`](./damage-formula.md) 参照。
 - **技の制約**: 1〜50文字、同一試合内で自分が過去に使用した同一技名は再使用不可
 - **本人確認**: `POST /api/rooms/join` で返る `playerToken` を `sessionStorage` 等に保存し、攻撃・離脱時に `X-Player-Token` ヘッダで送信
 - **リアルタイム同期**: `GET /api/rooms/[roomId]` を 1〜1.5秒おきにポーリング（`room.version` の変化で更新を検知可能。レスポンスの `serverNow` と `room.turnDeadlineAt` で正確なカウントダウンを表示可能）
@@ -67,11 +67,11 @@
     "maxTurns": 20,
     "turnNumber": 0,
     "currentTurn": null,
-    "turnTimeLimitSec": 30,
+    "turnTimeLimitSec": 45,
     "maxTimeouts": 2,
     "turnStartedAt": null,
     "turnDeadlineAt": null,
-    "currentTurnMultiplier": 1,
+    "currentTurnMultiplier": 0.58,
     "skipBonusActive": false,
     "skipBonusMultiplier": 1,
     "winner": null,
@@ -145,14 +145,16 @@ X-Player-Token: tok_...
     "moveName": "保温モード3日目の乾いた米粒スプラッシュ",
     "ogiriScore": 0.85,
     "toxicityScore": 0.65,
-    "rawScore": 8058,
-    "ethicsMultiplier": 1.2143,
-    "turnMultiplier": 1,
+    "rawScore": 4560,
+    "ethicsMultiplier": 1.2571,
+    "turnMultiplier": 0.58,
     "skipBonusMultiplier": 1,
+    "comebackMultiplier": 1,
+    "softCapped": false,
     "ethicsStatus": "EDGY_BONUS",
-    "damage": 9823,
+    "damage": 3348,
     "defenderHpBefore": 12795,
-    "defenderHpAfter": 2972,
+    "defenderHpAfter": 9447,
     "commentary": "会場爆笑のギリギリ毒舌！...",
     "provider": "mock",
     "createdAt": "..."
@@ -202,8 +204,9 @@ X-Player-Token: tok_...
   "attackerId": 1,
   "defenderId": 6,
   "moveName": "保温3日目のカチカチ米粒マシンガン #edgy",
-  "turnNumber": 1,
-  "skipBonus": false
+  "turnNumber": 2,
+  "skipBonus": false,
+  "attackerHpRatio": 1.0
 }
 ```
 
