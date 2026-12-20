@@ -220,12 +220,13 @@ flowchart LR
 - **デバッグ用タグ**: 技名に `#out` / `#warn` / `#edgy` / `#god` / `#suberi` を含めると、決まったスコアを返します。フロントで演出を確認するときに使えます。
 - 実況コメントは `generateFallbackCommentary()` が倫理ステータスと面白さに応じて定型文から選びます。
 
-### llm（Gemini / OpenAI）
+### llm（OpenAI 互換 / Gemini / OpenAI）
 
-- システムプロンプトで `{ogiri_score, toxicity_score, commentary}` の JSON だけを返すよう指示し、temperature 0.4 で呼び出します。
+- `OPENAI_BASE_URL` が設定されている場合は最優先で OpenAI 互換エンドポイント（例: Cloudflare Tunnel 経由の自前 `llama-server`）へ接続します（`OPENAI_API_KEY` は任意、末尾 `/v1/chat/completions` は自動補完）。未設定時は `GEMINI_API_KEY` → `OPENAI_API_KEY` の順にフォールバックします。
+- システムプロンプトで `{ogiri_score, toxicity_score, commentary}` の JSON だけを返すよう指示し、temperature 0.4・タイムアウト既定 15 秒（`LLM_TIMEOUT_MS`）で呼び出します。
 - **セーフティブロックや拒否が返ってきた場合はエラーにせず**、`toxicityScore = 0.96`（OUT、0 ダメージ）として扱います。不適切な技名は「コンプラ違反で不発」というゲーム内の結果になります。
 - JSON にスコアが欠けていれば `ogiri 0.5 / toxicity 0.1` で補い、コメントが空なら定型文を使います。
-- キー未設定は 503、上流のエラーや空応答は 502 です。
+- キー未設定は 503、上流のエラーや空応答は 502、タイムアウトは 504 です。
 
 ### adaption（自前の推論サーバー）
 
@@ -338,8 +339,10 @@ flowchart TD
 | 変数 | 既定値 | 用途 |
 |---|---|---|
 | `JUDGE_PROVIDER` | `mock` | `mock` / `llm` / `adaption` |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | ― / `gemini-2.5-flash` | llm 使用時（こちらが優先） |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | ― / `gpt-4o-mini` | llm 使用時（Gemini キーがない場合） |
+| `OPENAI_BASE_URL` | ― | llm 使用時の OpenAI 互換ベース URL（Cloudflare Tunnel 経由の自前 LLM 等、最優先） |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | ― / `gpt-4o-mini` | llm 使用時（`OPENAI_BASE_URL` 設定時はキー省略可） |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | ― / `gemini-2.5-flash` | llm 使用時（`OPENAI_BASE_URL` 未設定時に優先） |
+| `LLM_TIMEOUT_MS` | `15000` | llm 使用時のタイムアウト（ms） |
 | `ADAPTION_API_URL`, `ADAPTION_API_KEY`, `ADAPTION_TIMEOUT_MS` | ― / ― / `15000` | adaption 使用時 |
 | `STORAGE_PROVIDER` | 自動判定 | `memory` / `redis` |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | ― | redis 使用時（優先） |
