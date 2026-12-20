@@ -8,6 +8,10 @@ import { MAX_TIER_STARS, TIER_META, formatNumber } from "../display";
 const TIERS: CharacterTier[] = ["コモン", "レア", "エピック", "レジェンダリー"];
 const PAGE_SIZE = 60;
 
+/** 一覧用の軽いサムネイル（scripts/make-thumbs.mjs で作る）。配信元を変えるときは NEXT_PUBLIC_THUMB_BASE_URL */
+const THUMB_BASE = (process.env.NEXT_PUBLIC_THUMB_BASE_URL || "/character-thumbs").replace(/\/+$/, "");
+const thumbUrl = (c: Character) => `${THUMB_BASE}/${c.image}`;
+
 type TierFilter = CharacterTier | "all";
 
 export function Zukan({ characters }: { characters: Character[] }) {
@@ -210,10 +214,14 @@ function CharacterTile({ character: c, onOpen }: { character: Character; onOpen:
         {/* 配信元は NEXT_PUBLIC_IMAGE_BASE_URL で変わるため素の img を使う（画像は最適化済み WebP） */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={c.imageUrl}
+          src={thumbUrl(c)}
+          // サムネイルが無い環境では元画像にフォールバックする
+          onError={(e) => {
+            if (e.currentTarget.src !== new URL(c.imageUrl, location.href).href) e.currentTarget.src = c.imageUrl;
+          }}
           alt={c.name}
-          width={384}
-          height={683}
+          width={200}
+          height={356}
           loading="lazy"
           decoding="async"
           className="absolute inset-0 h-full w-full object-cover object-[center_15%]"
