@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { MatchMode } from "@/types/game";
 import { getRandomQueueStatus, joinRandom, joinRoom } from "../api";
@@ -120,7 +121,7 @@ export function Lobby() {
       <LobbyBackdrop />
       {/* スマホ: タイトル → エントリー → ルール（縦 1 列）。375×667 でもスクロールなしの 1 画面に収める
           PC（lg 以上）: 3 列グリッド。中央にタイトルとエントリー、タイトルの左右にルールを置く */}
-      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-1 flex-col justify-center gap-gutter-sm px-gutter-md py-gutter-sm lg:grid lg:min-h-0 lg:gap-y-gutter-md lg:py-gutter-lg lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)_minmax(0,1fr)] lg:content-center lg:items-stretch lg:gap-x-gutter-lg">
+      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-1 flex-col justify-center gap-gutter-sm px-gutter-md py-gutter-sm max-lg:gap-1.5 max-lg:py-0.5 lg:grid lg:min-h-0 lg:gap-y-gutter-md lg:py-gutter-lg lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)_minmax(0,1fr)] lg:content-center lg:items-stretch lg:gap-x-gutter-lg">
       {/* タイトル */}
       <header className="relative flex flex-col items-center justify-center gap-gutter-xs rounded-md border-2 border-outline-variant bg-surface-container p-gutter-md text-center shadow-comic lg:col-start-2 lg:row-start-1 lg:gap-gutter-sm lg:p-gutter-lg">
         <SoundToggle className="absolute top-gutter-sm right-gutter-sm" />
@@ -135,7 +136,7 @@ export function Lobby() {
           {/* キャラ数のスタンプ。タイトルの一部として読み上げる */}
           <span className="mt-gutter-xs inline-flex -rotate-2 items-baseline gap-1 rounded-sm whitespace-nowrap border-2 border-outline-variant bg-secondary px-gutter-sm py-0.5 text-on-secondary shadow-comic-sm">
             <span className="font-headline text-label-sm md:text-label-lg">キャラ</span>
-            <span className="font-display text-headline-md leading-none text-primary tabular-nums md:text-headline-lg">2,026</span>
+            <span className="font-display text-headline-md leading-none text-primary tabular-nums md:text-4xl">2,026</span>
             <span className="font-headline text-label-sm md:text-label-lg">体からランダム参戦！</span>
           </span>
         </h1>
@@ -281,6 +282,29 @@ export function Lobby() {
         start={RULES.length}
         className="lg:col-start-3 lg:row-start-1 lg:rotate-1"
       />
+
+      {/* 図鑑への入口。一番下に置く */}
+      <Link
+        href="/zukan"
+        className="inline-flex items-center justify-center gap-gutter-xs self-center rounded-sm border-2 border-outline-variant bg-white px-gutter-md py-gutter-xs font-headline text-label-lg shadow-comic-sm max-lg:py-0 transition-transform duration-[100ms] ease-press active:translate-x-0.5 active:translate-y-0.5 active:shadow-none lg:col-span-3 lg:justify-self-center lg:text-title-md"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+          className="size-5 shrink-0 text-on-surface"
+        >
+          {/* 開いたノート（黒の線画） */}
+          <path d="M12 6.5C10.3 5.2 8 4.5 4 4.5v13c4 0 6.3.7 8 2" />
+          <path d="M12 6.5c1.7-1.3 4-2 8-2v13c-4 0-6.3.7-8 2" />
+          <path d="M12 6.5v13" />
+        </svg>
+        キャラ図鑑を見る（2,026 体）
+      </Link>
       </main>
     </>
   );
