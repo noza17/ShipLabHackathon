@@ -1,4 +1,5 @@
 export type CharacterTier = "コモン" | "レア" | "エピック" | "レジェンダリー";
+export type MatchMode = "passcode" | "random";
 export type PlayerSlot = "p1" | "p2";
 export type RoomStatus = "WAITING" | "BATTLE" | "FINISHED";
 export type FinishReason = "KO" | "SURRENDER" | "TURN_LIMIT" | "TIMEOUT" | "CANCELLED";
@@ -65,7 +66,10 @@ export interface TurnLog {
 /** Public room state returned to clients */
 export interface RoomState {
   roomId: string;
-  passcode: string;
+  /** マッチング方式（"passcode": あいことば対戦 / "random": ランダムマッチ） */
+  matchMode: MatchMode;
+  /** あいことば（ランダムマッチ時は null） */
+  passcode: string | null;
   status: RoomStatus;
   version: number;
   maxTurns: number;
@@ -98,7 +102,7 @@ export interface RoomState {
 
 /** Internal room record persisted in RoomStore */
 export interface StoredRoom extends RoomState {
-  normalizedPasscode: string;
+  normalizedPasscode: string | null;
   tokens: {
     p1: string;
     p2: string | null;
@@ -115,9 +119,27 @@ export interface ApiErrorResponse {
 
 /* ---- Endpoint Request / Response DTOs ---- */
 
-export interface JoinRoomRequest {
-  passcode: string;
+export type JoinRoomRequest =
+  | {
+      mode?: "passcode";
+      passcode: string;
+      playerName?: string;
+    }
+  | {
+      mode: "random";
+      playerName?: string;
+    };
+
+export interface RandomJoinRequest {
   playerName?: string;
+}
+
+export interface RandomQueueStatusResponse {
+  /** 現在ランダムマッチで対戦相手を待っているアクティブな人数 */
+  waitingCount: number;
+  /** ポーリング途絶後にランダム待機キューから除外されるまでの秒数 */
+  staleAfterSec: number;
+  serverNow: string;
 }
 
 export interface JoinRoomResponse {

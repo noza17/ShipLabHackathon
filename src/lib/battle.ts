@@ -15,7 +15,9 @@ import type {
   BattlePlayer,
   JoinRoomResponse,
   LeaveResponse,
+  MatchMode,
   PlayerSlot,
+  RandomQueueStatusResponse,
   RoomResponse,
   RoomState,
   StoredRoom,
@@ -27,13 +29,15 @@ export const DEFAULT_FIRST_TURN_TIME_LIMIT_SEC = 45;
 export const DEFAULT_TURN_TIME_LIMIT_SEC = 40;
 export const DEFAULT_TURN_ANIMATION_BUFFER_SEC = 5;
 export const DEFAULT_TURN_DEADLINE_GRACE_MS = 1500;
+export const DEFAULT_RANDOM_QUEUE_STALE_SEC = 25;
 export const MAX_TIMEOUTS = 2;
 
 const MAX_PASSCODE_LENGTH = 32;
 const MAX_PLAYER_NAME_LENGTH = 20;
 const MAX_MOVE_NAME_LENGTH = 50;
 const JOIN_LOCK_TTL_MS = 5000;
-const JOIN_LOCK_MAX_ATTEMPTS = 12;
+const PASSCODE_JOIN_LOCK_WAIT_BUDGET_MS = 3500;
+const RANDOM_JOIN_LOCK_WAIT_BUDGET_MS = 4500;
 const ROOM_LOCK_TTL_MS = 20000;
 
 function sleep(ms: number): Promise<void> {
@@ -66,6 +70,12 @@ export function getTurnDeadlineGraceMs(): number {
   return DEFAULT_TURN_DEADLINE_GRACE_MS;
 }
 
+export function getRandomQueueStaleSec(): number {
+  const parsed = Number.parseInt(process.env.RANDOM_QUEUE_STALE_SEC || "", 10);
+  if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  return DEFAULT_RANDOM_QUEUE_STALE_SEC;
+}
+
 function computeTurnWindow(
   nowMs: number,
   timeLimitSec: number,
@@ -88,6 +98,35 @@ async function safeReleaseLock(store: RoomStore, lockKey: string, lockToken: str
   }
 }
 
+async function safeClearWaitingRoomId(
+  store: RoomStore,
+  normalizedPasscode: string,
+  expectedRoomId: string,
+): Promise<void> {
+  try {
+    await store.clearWaitingRoomId(normalizedPasscode, expectedRoomId);
+  } catch (err) {
+    console.error(`[Store] Failed to clear waiting index for ${expectedRoomId}:`, err);
+  }
+}
+
+async function safeRemoveRandomWaitingRoom(store: RoomStore, roomId: string): Promise<void> {
+  try {
+    await store.removeRandomWaitingRoom(roomId);
+  } catch (err) {
+    console.error(`[Store] Failed to remove random queue entry ${roomId}:`, err);
+  }
+}
+
+async function safeRemoveRandomWaitingRooms(store: RoomStore, roomIds: string[]): Promise<void> {
+  if (roomIds.length === 0) return;
+  try {
+    await store.removeRandomWaitingRooms(roomIds);
+  } catch (err) {
+    console.error(`[Store] Failed to remove random queue entries (${roomIds.length}):`, err);
+  }
+}
+
 function hydratePlayer(player: BattlePlayer): BattlePlayer {
   return {
     ...player,
@@ -97,6 +136,15 @@ function hydratePlayer(player: BattlePlayer): BattlePlayer {
 
 /** 既存フォーマットで Redis に保存されていたルームを読み込んだ際も安全に補完する */
 function hydrateStoredRoom(raw: StoredRoom): StoredRoom {
+  const matchMode: MatchMode = raw.matchMode === "random" ? "random" : "passcode";
+  const passcode =
+    matchMode === "random" ? null : typeof raw.passcode === "string" ? raw.passcode : "";
+  const normalizedPasscode =
+    matchMode === "random"
+      ? null
+      : typeof raw.normalizedPasscode === "string"
+        ? raw.normalizedPasscode
+        : null;
   const turnTimeLimitSec =
     typeof raw.turnTimeLimitSec === "number" && raw.turnTimeLimitSec >= 1
       ? raw.turnTimeLimitSec
@@ -111,6 +159,9 @@ function hydrateStoredRoom(raw: StoredRoom): StoredRoom {
 
   return {
     ...raw,
+    matchMode,
+    passcode,
+    normalizedPasscode,
     turnTimeLimitSec,
     maxTimeouts,
     turnStartedAt: raw.turnStartedAt ?? null,
@@ -126,6 +177,16 @@ function hydrateStoredRoom(raw: StoredRoom): StoredRoom {
       p2: raw.players.p2 ? hydratePlayer(raw.players.p2) : null,
     },
   };
+}
+
+export function normalizeMatchMode(raw: unknown): MatchMode {
+  if (raw === undefined || raw === null || raw === "") return "passcode";
+  if (raw === "passcode" || raw === "random") return raw;
+  throw new ApiError(
+    400,
+    "INVALID_MATCH_MODE",
+    'マッチングモードは "passcode" または "random" を指定してください。',
+  );
 }
 
 export function normalizePasscode(raw: unknown): { display: string; normalized: string } {
@@ -146,13 +207,13 @@ export function normalizePasscode(raw: unknown): { display: string; normalized: 
   };
 }
 
-export function normalizePlayerName(raw: unknown, fallback: string): string {
-  if (raw === undefined || raw === null) return fallback;
+export function normalizeOptionalPlayerName(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") {
     throw new ApiError(400, "INVALID_PLAYER_NAME", "プレイヤー名は文字列で入力してください。");
   }
   const trimmed = raw.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) return null;
   if (trimmed.length > MAX_PLAYER_NAME_LENGTH) {
     throw new ApiError(
       400,
@@ -161,6 +222,10 @@ export function normalizePlayerName(raw: unknown, fallback: string): string {
     );
   }
   return trimmed;
+}
+
+export function normalizePlayerName(raw: unknown, fallback: string): string {
+  return normalizeOptionalPlayerName(raw) ?? fallback;
 }
 
 export function normalizeMoveName(raw: unknown): string {
@@ -186,6 +251,7 @@ export function toPublicRoom(stored: StoredRoom): RoomState {
   const room = hydrateStoredRoom(stored);
   return {
     roomId: room.roomId,
+    matchMode: room.matchMode,
     passcode: room.passcode,
     status: room.status,
     version: room.version,
@@ -378,122 +444,203 @@ function applyTimeoutIfExpired(room: StoredRoom, nowMs: number): TimeoutResoluti
   return { timedOut: true, timedOutSlot, finishedByTimeout: false, roomFinished: false };
 }
 
-export async function joinOrCreateRoom(input: {
+type TryJoinResult =
+  | { matched: true; response: JoinRoomResponse }
+  | { matched: false; stale: boolean };
+
+async function acquireJoinLock(
+  store: RoomStore,
+  lockKey: string,
+  waitBudgetMs: number,
+  baseDelayMs: number,
+  jitterMs: number,
+  busyMessage: string,
+): Promise<string> {
+  const deadlineMs = Date.now() + waitBudgetMs;
+  while (true) {
+    const token = await store.acquireLock(lockKey, JOIN_LOCK_TTL_MS);
+    if (token) return token;
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) break;
+    await sleep(Math.min(remainingMs, baseDelayMs + randomInt(0, jitterMs)));
+  }
+  throw new ApiError(409, "MATCHMAKING_BUSY", busyMessage);
+}
+
+async function tryJoinWaitingRoom(
+  store: RoomStore,
+  waitingRoomId: string,
+  validatedPlayerName: string | null,
+  expectedMode: MatchMode,
+  onCleanupIndex: () => Promise<void>,
+): Promise<TryJoinResult> {
+  const roomLockKey = `room:${waitingRoomId}`;
+  const roomLockToken = await store.acquireLock(roomLockKey, ROOM_LOCK_TTL_MS);
+  if (!roomLockToken) {
+    // ちょうど P1 がキャンセル処理中などでロック中の場合はスキップ
+    return { matched: false, stale: false };
+  }
+
+  let shouldCleanupIndex = false;
+  try {
+    const rawExisting = await store.getRoom(waitingRoomId);
+    const existing = rawExisting ? hydrateStoredRoom(rawExisting) : null;
+    if (
+      !existing ||
+      existing.matchMode !== expectedMode ||
+      existing.status !== "WAITING" ||
+      existing.players.p2 !== null
+    ) {
+      shouldCleanupIndex = true;
+      return { matched: false, stale: true };
+    }
+
+    const p2Name = validatedPlayerName ?? "プレイヤー2";
+    const p2 = makeBattlePlayer("p2", p2Name, [existing.players.p1.character.id]);
+    const p2Token = `tok_${randomBytes(16).toString("hex")}`;
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const firstTurn: PlayerSlot = randomInt(0, 2) === 0 ? "p1" : "p2";
+    const firstTurnLimit = getTurnTimeLimitSec(1);
+    const window = computeTurnWindow(nowMs, firstTurnLimit, false);
+
+    const updated: StoredRoom = {
+      ...existing,
+      status: "BATTLE",
+      version: existing.version + 1,
+      turnNumber: 1,
+      currentTurn: firstTurn,
+      turnTimeLimitSec: firstTurnLimit,
+      turnStartedAt: window.turnStartedAt,
+      turnDeadlineAt: window.turnDeadlineAt,
+      currentTurnMultiplier: calcTurnMultiplier(1),
+      skipBonusActive: false,
+      skipBonusMultiplier: 1,
+      players: {
+        p1: existing.players.p1,
+        p2,
+      },
+      tokens: {
+        p1: existing.tokens.p1,
+        p2: p2Token,
+      },
+      updatedAt: now,
+    };
+
+    await store.saveRoom(updated);
+    shouldCleanupIndex = true;
+
+    return {
+      matched: true,
+      response: {
+        roomId: updated.roomId,
+        playerSlot: "p2",
+        playerToken: p2Token,
+        matched: true,
+        room: toPublicRoom(updated),
+        serverNow: now,
+      },
+    };
+  } finally {
+    if (shouldCleanupIndex) {
+      await Promise.all([safeReleaseLock(store, roomLockKey, roomLockToken), onCleanupIndex()]);
+    } else {
+      await safeReleaseLock(store, roomLockKey, roomLockToken);
+    }
+  }
+}
+
+function buildNewWaitingRoom(input: {
+  matchMode: MatchMode;
+  passcode: string | null;
+  normalizedPasscode: string | null;
+  validatedPlayerName: string | null;
+}): { room: StoredRoom; p1Token: string; nowMs: number; now: string } {
+  const roomId = `rm_${randomBytes(8).toString("hex")}`;
+  const p1Token = `tok_${randomBytes(16).toString("hex")}`;
+  const p1Name = input.validatedPlayerName ?? "プレイヤー1";
+  const p1 = makeBattlePlayer("p1", p1Name);
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const turnTimeLimitSec = getTurnTimeLimitSec(1);
+
+  const room: StoredRoom = {
+    roomId,
+    matchMode: input.matchMode,
+    passcode: input.passcode,
+    normalizedPasscode: input.normalizedPasscode,
+    status: "WAITING",
+    version: 1,
+    maxTurns: MAX_TURNS,
+    turnNumber: 0,
+    currentTurn: null,
+    turnTimeLimitSec,
+    maxTimeouts: MAX_TIMEOUTS,
+    turnStartedAt: null,
+    turnDeadlineAt: null,
+    currentTurnMultiplier: calcTurnMultiplier(1),
+    skipBonusActive: false,
+    skipBonusMultiplier: 1,
+    winner: null,
+    finishReason: null,
+    players: {
+      p1,
+      p2: null,
+    },
+    tokens: {
+      p1: p1Token,
+      p2: null,
+    },
+    turns: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return { room, p1Token, nowMs, now };
+}
+
+export async function joinPasscodeRoom(input: {
   passcode: unknown;
   playerName?: unknown;
 }): Promise<JoinRoomResponse> {
   const { display: passcode, normalized: normalizedPasscode } = normalizePasscode(input.passcode);
+  const validatedPlayerName = normalizeOptionalPlayerName(input.playerName);
   const store = getRoomStore();
-  const lockKey = `join:${normalizedPasscode}`;
+  const lockKey = `join:passcode:${normalizedPasscode}`;
 
-  let lockToken: string | null = null;
-  for (let attempt = 0; attempt < JOIN_LOCK_MAX_ATTEMPTS; attempt += 1) {
-    lockToken = await store.acquireLock(lockKey, JOIN_LOCK_TTL_MS);
-    if (lockToken) break;
-    await sleep(80 + randomInt(0, 40));
-  }
-  if (!lockToken) {
-    throw new ApiError(
-      409,
-      "MATCHMAKING_BUSY",
-      "同じあいことばでマッチング処理中です。少し待って再試行してください。",
-    );
-  }
+  const lockToken = await acquireJoinLock(
+    store,
+    lockKey,
+    PASSCODE_JOIN_LOCK_WAIT_BUDGET_MS,
+    70,
+    50,
+    "同じあいことばでマッチング処理中です。少し待って再試行してください。",
+  );
 
   try {
     const waitingRoomId = await store.getWaitingRoomId(normalizedPasscode);
     if (waitingRoomId) {
-      const rawExisting = await store.getRoom(waitingRoomId);
-      const existing = rawExisting ? hydrateStoredRoom(rawExisting) : null;
-      if (existing && existing.status === "WAITING" && existing.players.p2 === null) {
-        const p2Name = normalizePlayerName(input.playerName, "プレイヤー2");
-        const p2 = makeBattlePlayer("p2", p2Name, [existing.players.p1.character.id]);
-        const p2Token = `tok_${randomBytes(16).toString("hex")}`;
-        const nowMs = Date.now();
-        const now = new Date(nowMs).toISOString();
-        const firstTurn: PlayerSlot = randomInt(0, 2) === 0 ? "p1" : "p2";
-        const firstTurnLimit = getTurnTimeLimitSec(1);
-        const window = computeTurnWindow(nowMs, firstTurnLimit, false);
-
-        const updated: StoredRoom = {
-          ...existing,
-          status: "BATTLE",
-          version: existing.version + 1,
-          turnNumber: 1,
-          currentTurn: firstTurn,
-          turnTimeLimitSec: firstTurnLimit,
-          turnStartedAt: window.turnStartedAt,
-          turnDeadlineAt: window.turnDeadlineAt,
-          currentTurnMultiplier: calcTurnMultiplier(1),
-          skipBonusActive: false,
-          skipBonusMultiplier: 1,
-          players: {
-            p1: existing.players.p1,
-            p2,
-          },
-          tokens: {
-            p1: existing.tokens.p1,
-            p2: p2Token,
-          },
-          updatedAt: now,
-        };
-
-        await store.saveRoom(updated);
-        await store.clearWaitingRoomId(normalizedPasscode, existing.roomId);
-
-        return {
-          roomId: updated.roomId,
-          playerSlot: "p2",
-          playerToken: p2Token,
-          matched: true,
-          room: toPublicRoom(updated),
-          serverNow: now,
-        };
+      const attempt = await tryJoinWaitingRoom(
+        store,
+        waitingRoomId,
+        validatedPlayerName,
+        "passcode",
+        () => safeClearWaitingRoomId(store, normalizedPasscode, waitingRoomId),
+      );
+      if (attempt.matched) {
+        return attempt.response;
       }
-      // 待機インデックスが古い場合は掃除
-      await store.clearWaitingRoomId(normalizedPasscode, waitingRoomId);
     }
 
-    const roomId = `rm_${randomBytes(8).toString("hex")}`;
-    const p1Token = `tok_${randomBytes(16).toString("hex")}`;
-    const p1Name = normalizePlayerName(input.playerName, "プレイヤー1");
-    const p1 = makeBattlePlayer("p1", p1Name);
-    const now = new Date().toISOString();
-    const turnTimeLimitSec = getTurnTimeLimitSec(1);
-
-    const created: StoredRoom = {
-      roomId,
+    const { room: created, p1Token, now } = buildNewWaitingRoom({
+      matchMode: "passcode",
       passcode,
       normalizedPasscode,
-      status: "WAITING",
-      version: 1,
-      maxTurns: MAX_TURNS,
-      turnNumber: 0,
-      currentTurn: null,
-      turnTimeLimitSec,
-      maxTimeouts: MAX_TIMEOUTS,
-      turnStartedAt: null,
-      turnDeadlineAt: null,
-      currentTurnMultiplier: calcTurnMultiplier(1),
-      skipBonusActive: false,
-      skipBonusMultiplier: 1,
-      winner: null,
-      finishReason: null,
-      players: {
-        p1,
-        p2: null,
-      },
-      tokens: {
-        p1: p1Token,
-        p2: null,
-      },
-      turns: [],
-      createdAt: now,
-      updatedAt: now,
-    };
+      validatedPlayerName,
+    });
 
     await store.saveRoom(created);
-    await store.setWaitingRoomId(normalizedPasscode, roomId);
+    await store.setWaitingRoomId(normalizedPasscode, created.roomId);
 
     return {
       roomId: created.roomId,
@@ -508,12 +655,117 @@ export async function joinOrCreateRoom(input: {
   }
 }
 
+export async function joinRandomRoom(input: {
+  playerName?: unknown;
+} = {}): Promise<JoinRoomResponse> {
+  const validatedPlayerName = normalizeOptionalPlayerName(input.playerName);
+  const store = getRoomStore();
+  const lockKey = "join:random";
+
+  const lockToken = await acquireJoinLock(
+    store,
+    lockKey,
+    RANDOM_JOIN_LOCK_WAIT_BUDGET_MS,
+    60,
+    80,
+    "ランダムマッチングが混み合っています。少し待って再試行してください。",
+  );
+
+  try {
+    const minHeartbeatMs = Date.now() - getRandomQueueStaleSec() * 1000;
+    const candidateIds = await store.listActiveRandomWaitingRoomIds(minHeartbeatMs);
+
+    for (const candidateId of candidateIds) {
+      const attempt = await tryJoinWaitingRoom(
+        store,
+        candidateId,
+        validatedPlayerName,
+        "random",
+        () => safeRemoveRandomWaitingRoom(store, candidateId),
+      );
+      if (attempt.matched) {
+        return attempt.response;
+      }
+    }
+
+    const { room: created, p1Token, nowMs, now } = buildNewWaitingRoom({
+      matchMode: "random",
+      passcode: null,
+      normalizedPasscode: null,
+      validatedPlayerName,
+    });
+
+    await store.saveRoom(created);
+    await store.upsertRandomWaitingRoom(created.roomId, nowMs);
+
+    return {
+      roomId: created.roomId,
+      playerSlot: "p1",
+      playerToken: p1Token,
+      matched: false,
+      room: toPublicRoom(created),
+      serverNow: now,
+    };
+  } finally {
+    await safeReleaseLock(store, lockKey, lockToken);
+  }
+}
+
+export async function joinOrCreateRoom(input: {
+  mode?: unknown;
+  passcode?: unknown;
+  playerName?: unknown;
+}): Promise<JoinRoomResponse> {
+  const mode = normalizeMatchMode(input.mode);
+  if (mode === "random") {
+    return joinRandomRoom({ playerName: input.playerName });
+  }
+  return joinPasscodeRoom({
+    passcode: input.passcode,
+    playerName: input.playerName,
+  });
+}
+
+export async function getRandomQueueStatus(): Promise<RandomQueueStatusResponse> {
+  const store = getRoomStore();
+  const staleAfterSec = getRandomQueueStaleSec();
+  const minHeartbeatMs = Date.now() - staleAfterSec * 1000;
+  const candidateIds = await store.listActiveRandomWaitingRoomIds(minHeartbeatMs);
+
+  let waitingCount = 0;
+  if (candidateIds.length > 0) {
+    const rooms = await store.getRooms(candidateIds);
+    const staleIds: string[] = [];
+
+    for (let i = 0; i < candidateIds.length; i += 1) {
+      const raw = rooms[i];
+      const room = raw ? hydrateStoredRoom(raw) : null;
+      if (room && room.matchMode === "random" && room.status === "WAITING" && !room.players.p2) {
+        waitingCount += 1;
+      } else {
+        staleIds.push(candidateIds[i]);
+      }
+    }
+
+    if (staleIds.length > 0) {
+      await safeRemoveRandomWaitingRooms(store, staleIds);
+    }
+  }
+
+  return {
+    waitingCount,
+    staleAfterSec,
+    serverNow: new Date().toISOString(),
+  };
+}
+
 export async function getPublicRoom(roomId: string): Promise<RoomResponse> {
   const cleanId = roomId.trim();
   if (!cleanId) {
     throw new ApiError(404, "ROOM_NOT_FOUND", "指定されたルームが見つかりません。");
   }
   const store = getRoomStore();
+  const readStartedAtMs = Date.now();
   const rawRoom = await store.getRoom(cleanId);
   if (!rawRoom) {
     throw new ApiError(
@@ -524,10 +776,18 @@ export async function getPublicRoom(roomId: string): Promise<RoomResponse> {
   }
 
   let room = hydrateStoredRoom(rawRoom);
-  const nowMs = Date.now();
+
+  // ランダムマッチ待機中のポーリングを生存ハートビートとして反映（ゴースト待機対策）
+  if (room.matchMode === "random" && room.status === "WAITING" && room.players.p2 === null) {
+    try {
+      await store.upsertRandomWaitingRoom(room.roomId, readStartedAtMs);
+    } catch (err) {
+      console.error(`[Store] Failed to refresh random queue heartbeat for ${room.roomId}:`, err);
+    }
+  }
 
   // 締切超過を検知した場合のみロックを取得し、遅延評価でタイムアウトを確定させる
-  if (isTurnExpired(room, nowMs)) {
+  if (isTurnExpired(room, Date.now())) {
     const lockKey = `room:${cleanId}`;
     const lockToken = await store.acquireLock(lockKey, ROOM_LOCK_TTL_MS);
     if (lockToken) {
@@ -760,11 +1020,11 @@ export async function leaveOrSurrender(input: {
     room.skipBonusActive = false;
     room.skipBonusMultiplier = 1;
 
-    if (room.status === "WAITING") {
+    const wasWaiting = room.status === "WAITING";
+    if (wasWaiting) {
       room.status = "FINISHED";
       room.winner = null;
       room.finishReason = "CANCELLED";
-      await store.clearWaitingRoomId(room.normalizedPasscode, room.roomId);
     } else {
       room.status = "FINISHED";
       room.winner = callerSlot === "p1" ? "p2" : "p1";
@@ -772,6 +1032,15 @@ export async function leaveOrSurrender(input: {
     }
 
     await store.saveRoom(room);
+
+    if (wasWaiting) {
+      if (room.matchMode === "random") {
+        await safeRemoveRandomWaitingRoom(store, room.roomId);
+      } else if (room.normalizedPasscode) {
+        await safeClearWaitingRoomId(store, room.normalizedPasscode, room.roomId);
+      }
+    }
+
     return { room: toPublicRoom(room), serverNow: now };
   } finally {
     await safeReleaseLock(store, lockKey, lockToken);

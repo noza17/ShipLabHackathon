@@ -13,6 +13,7 @@ interface ExpiringEntry<T> {
 interface MemoryStoreState {
   rooms: Map<string, ExpiringEntry<StoredRoom>>;
   waitingByPasscode: Map<string, ExpiringEntry<string>>;
+  randomWaiting: Map<string, number>;
   locks: Map<string, ExpiringEntry<string>>;
 }
 
@@ -25,8 +26,11 @@ function getState(): MemoryStoreState {
     globalThis.__SHIPLAB_MEMORY_STORE__ = {
       rooms: new Map(),
       waitingByPasscode: new Map(),
+      randomWaiting: new Map(),
       locks: new Map(),
     };
+  } else if (!globalThis.__SHIPLAB_MEMORY_STORE__.randomWaiting) {
+    globalThis.__SHIPLAB_MEMORY_STORE__.randomWaiting = new Map();
   }
   return globalThis.__SHIPLAB_MEMORY_STORE__;
 }
@@ -46,6 +50,11 @@ export class MemoryRoomStore implements RoomStore {
     for (const [k, entry] of state.waitingByPasscode.entries()) {
       if (entry.expiresAt <= now) state.waitingByPasscode.delete(k);
     }
+    for (const [roomId, heartbeatMs] of state.randomWaiting.entries()) {
+      if (now - heartbeatMs >= WAITING_TTL_MS || !state.rooms.has(roomId)) {
+        state.randomWaiting.delete(roomId);
+      }
+    }
     for (const [k, entry] of state.locks.entries()) {
       if (entry.expiresAt <= now) state.locks.delete(k);
     }
@@ -61,6 +70,15 @@ export class MemoryRoomStore implements RoomStore {
       return null;
     }
     return cloneRoom(entry.value);
+  }
+
+  async getRooms(roomIds: string[]): Promise<Array<StoredRoom | null>> {
+    if (roomIds.length === 0) return [];
+    const results: Array<StoredRoom | null> = [];
+    for (const roomId of roomIds) {
+      results.push(await this.getRoom(roomId));
+    }
+    return results;
   }
 
   async saveRoom(room: StoredRoom): Promise<void> {
@@ -99,6 +117,35 @@ export class MemoryRoomStore implements RoomStore {
     if (entry && entry.value === expectedRoomId) {
       state.waitingByPasscode.delete(normalizedPasscode);
     }
+  }
+
+  async upsertRandomWaitingRoom(roomId: string, nowMs: number): Promise<void> {
+    getState().randomWaiting.set(roomId, nowMs);
+  }
+
+  async removeRandomWaitingRoom(roomId: string): Promise<void> {
+    getState().randomWaiting.delete(roomId);
+  }
+
+  async removeRandomWaitingRooms(roomIds: string[]): Promise<void> {
+    const map = getState().randomWaiting;
+    for (const roomId of roomIds) {
+      map.delete(roomId);
+    }
+  }
+
+  async listActiveRandomWaitingRoomIds(minHeartbeatMs: number, limit = 50): Promise<string[]> {
+    const state = getState();
+    const active: Array<[string, number]> = [];
+    for (const [roomId, heartbeatMs] of state.randomWaiting.entries()) {
+      if (heartbeatMs < minHeartbeatMs) {
+        state.randomWaiting.delete(roomId);
+      } else {
+        active.push([roomId, heartbeatMs]);
+      }
+    }
+    active.sort((a, b) => a[1] - b[1]);
+    return active.slice(0, limit).map(([roomId]) => roomId);
   }
 
   async acquireLock(key: string, ttlMs: number): Promise<string | null> {
